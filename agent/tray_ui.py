@@ -273,9 +273,9 @@ class AgentWindow:
         self._button(tools, "Xoá điện thoại đã ghép",
                      self.forget).pack(side="left", padx=8)
         self._button(tools, "Ẩn xuống khay", self.hide).pack(side="right")
-        # Màn hình ảo cho chế độ màn hình phụ: cài thẳng từ đây, vì bản agent
-        # tự cập nhật không có file CAI_MAN_HINH_AO.bat đi kèm.
-        self.vd_button = self._button(tools, "Thêm màn hình ảo",
+        # Driver màn hình mở rộng cho chế độ màn hình phụ: cài thẳng từ đây
+        # (bản agent tự cập nhật chỉ có file .exe, không có file .bat nào).
+        self.vd_button = self._button(tools, "Cài màn hình mở rộng",
                                       self.virtual_display)
         self.vd_button.pack(side="right", padx=8)
 
@@ -483,7 +483,7 @@ class AgentWindow:
                 self.info[key].configure(text=value)
             self._refresh_qr(agent)
             want = ("Cài đặt màn hình" if self._displays[1]
-                    else "Thêm màn hình ảo")
+                    else "Cài màn hình mở rộng")
             if self.vd_button["text"] != want:
                 self.vd_button.configure(text=want)
             if not self._fw_ok and not self.fw_bar.winfo_ismapped():
@@ -524,29 +524,33 @@ class AgentWindow:
                 time.sleep(1)
 
     def _display_text(self):
-        count, virtual = self._displays
-        if virtual:
-            return "có màn hình ảo — điện thoại: Màn hình phụ → chọn nó"
-        if count > 1:
-            return f"{count} màn hình — chọn một cái trên điện thoại"
-        return "chỉ chiếu cửa sổ — bấm Thêm màn hình ảo để mở rộng"
+        count, ready = self._displays
+        if ready:
+            return ("sẵn sàng — điện thoại: Màn hình phụ → Màn hình mở rộng"
+                    if self.agent is None or self.agent._vdd_idx is None
+                    else "đang cắm màn hình mở rộng cho điện thoại")
+        return "chưa cài driver — bấm Cài màn hình mở rộng"
 
     def virtual_display(self):
         if self._displays[1]:
             virtual_display.open_settings()
             return
         if not messagebox.askyesno(
-                "Thêm màn hình ảo",
-                "Cài Virtual Display Driver (mã nguồn mở, đã ký số) để Windows "
-                "có thêm một màn hình. Điện thoại chọn màn hình đó trong "
-                "Màn hình phụ là thành màn hình mở rộng: kéo cửa sổ sang.\n\n"
-                "Windows sẽ hỏi quyền Administrator. Cài xong, trong cài đặt "
-                "màn hình chọn \"Extend these displays\" và độ phân giải "
-                "gần với điện thoại.\n\nCài ngay?", parent=self.root):
+                "Cài màn hình mở rộng",
+                "Cài driver màn hình ảo của Parsec (đã ký số, cài một lần) để "
+                "điện thoại thành màn hình thứ hai thật của Windows: có trong "
+                "Settings → Display, kéo chuột và cửa sổ sang được.\n\n"
+                "Windows sẽ hỏi quyền Administrator — bấm Yes. Cài xong, trên "
+                "điện thoại mở Màn hình phụ → Màn hình mở rộng.\n\n"
+                "Cài ngay?", parent=self.root):
             return
-        virtual_display.install()
-        print("Đang cài màn hình ảo trong cửa sổ lệnh vừa mở — bấm Yes khi "
-              "Windows hỏi quyền.")
+        try:
+            virtual_display.install()
+        except Exception as exc:
+            print("Không mở được bộ cài:", exc)
+            return
+        print("Đang cài driver màn hình mở rộng trong cửa sổ PowerShell — "
+              "bấm Yes khi Windows hỏi quyền.")
         def recheck():
             self._fw_recheck = True
         for delay in (20000, 45000, 90000):

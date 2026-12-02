@@ -4,7 +4,7 @@
 điện thoại thì agent đổi toạ độ trong ảnh ra toạ độ thật trên Windows.
 
 - Màn hình: mọi màn hình Windows đang thấy, kể cả màn hình ảo do driver
-  Virtual Display Driver tạo ra (xem CAI_MAN_HINH_AO.bat). Có màn hình ảo thì
+  driver Parsec VDD cắm vào (xem parsec_vdd.py). Có màn hình ảo thì
   điện thoại thành màn hình mở rộng thật: kéo cửa sổ sang là hiện trên điện
   thoại.
 - Cửa sổ: một cửa sổ cụ thể (Discord, OBS, Spotify...), chụp được cả khi bị

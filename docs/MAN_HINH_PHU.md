@@ -7,13 +7,13 @@ trên thanh trên của deck (bấm ☰ nếu đang thu gọn).
 Cần HeDeck trên máy tính từ bản có màn hình phụ trở lên. Bản cũ thì app báo
 *Cập nhật HeDeck trên máy tính*.
 
-## Hai cách dùng
+## Ba cách dùng
 
-| | Cửa sổ | Màn hình |
-|---|---|---|
-| Hiện gì | Đúng một cửa sổ: Discord, OBS, Spotify, Task Manager, khung chat… | Cả một màn hình của Windows |
-| Cần cài gì | Không | Màn hình thứ hai, hoặc **màn hình ảo** (bên dưới) |
-| Hợp với | Đặt điện thoại cạnh màn hình, luôn thấy chat/nhạc/OBS | Điện thoại thành màn hình mở rộng: kéo cửa sổ sang |
+| | Màn hình mở rộng | Cửa sổ | Màn hình có sẵn |
+|---|---|---|---|
+| Hiện gì | Một **màn hình mới** của Windows, chỉ có trên điện thoại | Đúng một cửa sổ: Discord, OBS, Spotify… | Một màn hình đang có (màn chính, màn rời) |
+| Windows thấy | Có trong **Settings → Display**, kéo chuột và cửa sổ sang được | Không đổi gì | Không đổi gì |
+| Cần cài gì | Driver màn hình ảo của Parsec — **một lần** | Không | Không |
 
 Chọn cửa sổ thì vẫn thấy cửa sổ đó khi nó bị cửa sổ khác che trên máy tính.
 Chạm vào thì cửa sổ được đưa ra trước rồi mới nhấp.
@@ -35,41 +35,33 @@ nhớ theo chương trình, ví dụ Discord).
 Gõ chữ: dùng bàn phím trong **touchpad** (nút chuột), chữ gõ vào cửa sổ đang
 được chọn.
 
-## Biến điện thoại thành màn hình mở rộng thật
+## Màn hình mở rộng (màn hình thứ hai thật)
 
-Windows chỉ "thấy" thêm màn hình khi có màn hình thật hoặc một **màn hình ảo**.
-HeDeck dùng [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
-— mã nguồn mở (giấy phép MIT), đã ký số, chạy trên Windows 10/11.
+Điện thoại thành **màn hình thứ hai của Windows**: có trong Settings → Display,
+di chuột sang được, kéo cửa sổ qua lại giữa hai màn hình như cắm thêm màn hình
+rời.
 
-1. Trên cửa sổ HeDeck ở máy tính, bấm **Thêm màn hình ảo** (dòng *Màn hình
-   phụ* cho biết đã có màn hình ảo chưa). Một cửa sổ lệnh mở ra và cài qua
-   winget: Windows hỏi quyền Administrator thì bấm **Yes**; hiện cửa sổ
-   *Virtual Driver Control* thì bấm **Install**. (Cách khác: chạy
-   `CAI_MAN_HINH_AO.bat` trong gói cài đặt → chọn **1**.)
+**Cài một lần** — chọn một trong hai:
+- Trên điện thoại: **Màn hình phụ** → **Biến điện thoại thành màn hình thứ
+  hai** → **Cài trên máy tính**; hoặc
+- Trên cửa sổ HeDeck ở máy tính: bấm **Cài màn hình mở rộng**.
 
-   Chưa cài thì Windows **không có** màn hình thứ hai trong cài đặt, và điện
-   thoại chỉ chiếu được màn hình/cửa sổ sẵn có — chuột trên máy tính không đi
-   sang điện thoại được.
-2. Cài đặt màn hình của Windows tự mở ra:
-   - chọn màn hình mới, đặt **Extend these displays** (*Mở rộng các màn hình
-     này*);
-   - chọn **độ phân giải** gần với điện thoại. Khi chọn nguồn trong Màn hình
-     phụ, app ghi sẵn độ phân giải của điện thoại (ví dụ 2400×1080). Màn hình
-     điện thoại dài hơn 16:9 thì hai bên có viền đen, vẫn dùng bình thường;
-   - kéo khung màn hình mới tới cạnh màn hình chính, đúng phía bạn đặt điện
-     thoại, để con chuột đi sang tự nhiên.
-3. Trên điện thoại: **Màn hình phụ** → chọn **màn hình ảo**. Kéo cửa sổ sang
-   màn hình đó trên máy tính là nó hiện trên điện thoại.
+Máy tính hiện hộp hỏi quyền Administrator → bấm **Yes**. Một cửa sổ PowerShell
+tải driver màn hình ảo từ máy chủ của Parsec, **kiểm tra chữ ký số** rồi cài im
+lặng (khoảng nửa phút), kèm sẵn vài độ phân giải hợp với điện thoại.
 
-Mẹo:
-- **Tỉ lệ phóng (Scale)** của màn hình ảo đặt 150–200% để chữ đủ to trên điện
-  thoại.
-- Muốn đúng tỉ lệ điện thoại: thêm độ phân giải riêng trong
-  `C:\VirtualDisplayDriver\vdd_settings.xml` (mục `<resolutions>`, ví dụ
-  `<width>2400</width><height>1080</height><refresh_rate>60</refresh_rate>`),
-  rồi mở **Virtual Driver Control** → *Reload Driver*.
-- Không dùng nữa: chạy lại `CAI_MAN_HINH_AO.bat` → **2** để gỡ. Gỡ rồi các cửa
-  sổ đang nằm trên màn hình ảo tự về màn hình chính.
+**Dùng:** điện thoại → **Màn hình phụ** → **Biến điện thoại thành màn hình thứ
+hai**. Agent cắm một màn hình mới vào Windows, chọn độ phân giải hợp với điện
+thoại, và điện thoại hiện màn hình đó. Màn hình mới nằm **bên phải** màn hình
+chính; muốn đặt bên trái/trên/dưới thì kéo khung của nó trong Settings → Display
+(Windows nhớ vị trí cho lần sau).
+
+- Thoát màn hình phụ trên điện thoại → agent **rút** màn hình đó ra, các cửa sổ
+  trên nó tự về màn hình chính. Không để lại màn hình "ma" lúc không dùng.
+- Điện thoại mất kết nối (tắt màn hình, mất Wi-Fi) → agent chờ 20 giây rồi mới
+  rút, kết nối lại kịp thì dùng tiếp.
+- Tắt agent → driver tự rút màn hình sau khoảng một giây.
+- Chữ quá nhỏ: Settings → Display → chọn màn hình mới → **Scale** 125–150%.
 
 ## Độ mượt
 
@@ -85,9 +77,11 @@ của chế độ này.
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| Danh sách chỉ có *màn hình chính* | Chưa có màn hình thứ hai: cài màn hình ảo như trên, hoặc chọn một cửa sổ. |
+| Bấm cài mà không thấy hộp hỏi quyền | Hộp hỏi có thể nằm sau cửa sổ khác: xem thanh tác vụ của máy tính. |
+| Cửa sổ cài báo *chữ ký số không hợp lệ* | Tệp tải về bị hỏng hoặc bị chặn giữa đường: thử lại; vẫn lỗi thì gửi ảnh chụp cửa sổ đó. |
+| Báo *Windows không cho agent điều khiển màn hình ảo* | Chạy HeDeck Agent bằng quyền Administrator (chuột phải → Run as administrator). |
+| Báo *Windows chưa bật màn hình mới* | Settings → Display → chọn màn hình mới → **Extend these displays**. |
 | Chạm vào hình không có tác dụng ở một cửa sổ | Cửa sổ đó chạy bằng quyền Administrator (Task Manager, một số game/launcher): Windows không cho app thường điều khiển nó. Chạy HeDeck Agent bằng quyền Administrator nếu cần. |
 | Chọn cửa sổ mà hình đen | Một số app (game, video có DRM) không cho chụp. Chọn màn hình thay vì cửa sổ. |
 | Báo *Cửa sổ này đã đóng* | App đã tắt; chọn lại trong danh sách. |
 | Chạm lệch chỗ | Cập nhật HeDeck trên máy tính lên bản mới nhất (bản cũ tính sai khi các màn hình có tỉ lệ phóng khác nhau). |
-| `CAI_MAN_HINH_AO.bat` báo chưa có winget | Cài *App Installer* từ Microsoft Store, hoặc tải bản cài ở trang Releases của Virtual Display Driver. |

@@ -29,6 +29,7 @@ import firewall
 import power
 import remote
 import remote_input
+import parsec_vdd
 import screen
 import sources
 import security
@@ -46,7 +47,7 @@ ALLOW_MACROS = True        # đặt False nếu không muốn điện thoại g�
 # Tăng mỗi khi giao thức với app thay đổi. App so số này để báo người dùng
 # chạy lại agent sau khi cập nhật code — pull code xong mà quên tắt cửa sổ
 # agent cũ thì nó vẫn chạy bản cũ, mọi tính năng mới im lặng không hoạt động.
-AGENT_VERSION = 8
+AGENT_VERSION = 9
 # đặt False nếu không muốn điện thoại điều khiển chuột và gõ phím từ xa
 ALLOW_REMOTE_INPUT = True
 ALLOW_POWER = True         # đặt False nếu không muốn điện thoại tắt/ngủ máy
@@ -129,6 +130,13 @@ class Agent:
         # lại ảnh giống hệt; và ai đang xem, để báo trong log một lần.
         self._screen_last = {}
         self._screen_busy = set()
+        # Màn hình mở rộng thật (Parsec VDD): số thứ tự màn hình đang cắm, kết
+        # nối đang dùng nó, và hẹn giờ rút ra khi không còn ai dùng.
+        self.vdd = parsec_vdd.Vdd()
+        self._vdd_idx = None
+        self._vdd_ws = None
+        self._vdd_unplug = None
+        self._vdd_lock = asyncio.Lock()
         # Khoá chung cho lệnh bật máy qua trạm (điện thoại deck ở nhà). Agent
         # trao cho mọi điện thoại đã ghép; trạm chỉ làm theo lệnh ký bằng khoá
         # này, nên người lạ trong mạng không bật máy hộ được.
@@ -697,13 +705,36 @@ class Agent:
             if not ALLOW_SCREEN_VIEW:
                 return {"t": "error", "msg": "Máy tính đã tắt chế độ xem màn hình"}
             try:
-                mons, wins = await self.run_blocking(self.list_sources)
+                mons, wins, vdd = await self.run_blocking(self.list_sources)
             except Exception as exc:
                 return {"t": "error", "msg": f"Không đọc được danh sách màn hình: {exc}"}
-            return {"t": "sources", "monitors": mons, "windows": wins}
+            return {"t": "sources", "monitors": mons, "windows": wins,
+                    "vdd": vdd}
 
         if kind == "pointer":
             return self.pointer(msg)
+
+        if kind == "vdd":
+            # Màn hình mở rộng thật: cắm thêm một màn hình vào Windows cho
+            # điện thoại, rút ra khi điện thoại thôi dùng.
+            if not ALLOW_SCREEN_VIEW:
+                return {"t": "error", "msg": "Máy tính đã tắt chế độ xem màn hình"}
+            if msg.get("on"):
+                async with self._vdd_lock:     # bấm hai lần: chỉ cắm một màn
+                    return await self.vdd_on(ws, msg.get("w", 0),
+                                             msg.get("h", 0))
+            self.vdd_release(delay=3)
+            return None
+
+        if kind == "vdd_install":
+            if not ALLOW_SCREEN_VIEW:
+                return {"t": "error", "msg": "Máy tính đã tắt chế độ xem màn hình"}
+            try:
+                parsec_vdd.install()
+            except Exception as exc:
+                return {"t": "vdd", "state": "error", "msg": str(exc)}
+            log("Đang cài driver màn hình mở rộng — bấm Có (Yes) khi Windows hỏi.")
+            return {"t": "vdd", "state": "installing"}
 
         if kind == "backup":
             # Bản sao bố cục (trang, ô, thiết lập) của điện thoại. iPhone dùng
@@ -918,7 +949,79 @@ class Agent:
     @staticmethod
     def list_sources():
         screen._dpi_aware()
-        return sources.monitors(), sources.windows()
+        return sources.monitors(), sources.windows(), parsec_vdd.installed()
+
+    async def vdd_on(self, ws, w, h):
+        """Cắm màn hình mở rộng (hoặc dùng lại cái đang cắm), đặt độ phân giải
+        hợp với điện thoại, trả về số thứ tự màn hình để điện thoại xem."""
+        try:
+            w, h = int(w), int(h)
+        except (TypeError, ValueError):
+            w, h = 0, 0
+        if self._vdd_unplug:
+            self._vdd_unplug.cancel()
+            self._vdd_unplug = None
+        if not await self.run_blocking(parsec_vdd.installed):
+            return {"t": "vdd", "state": "missing"}
+        try:
+            fresh = self._vdd_idx is None
+            if fresh:
+                self._vdd_idx = await self.run_blocking(self.vdd.add)
+                log("Đã cắm màn hình mở rộng cho điện thoại.")
+            self._vdd_ws = ws
+            # Windows cần chốc lát để nhận màn hình mới và bật lên màn nền.
+            device = None
+            for _ in range(30):
+                device = await self.run_blocking(
+                    parsec_vdd.find_monitor, self._vdd_idx)
+                if device:
+                    break
+                await asyncio.sleep(0.25)
+            if not device:
+                raise parsec_vdd.VddError(
+                    "Windows chưa bật màn hình mới. Mở Settings → Display, "
+                    "chọn màn hình mới → Extend these displays")
+            size = await self.run_blocking(parsec_vdd.set_mode, device, w, h)
+            if fresh:
+                await asyncio.sleep(0.8)
+            mons = await self.run_blocking(self._monitors)
+            mon = next((m for m in mons if m["device"] == device), None)
+            if mon is None:
+                raise parsec_vdd.VddError("Không thấy màn hình mới trong Windows")
+            return {"t": "vdd", "state": "on", "monitor": mon["id"],
+                    "w": mon["w"], "h": mon["h"],
+                    "mode": list(size) if size else None}
+        except parsec_vdd.VddError as exc:
+            if str(exc) == "missing":
+                return {"t": "vdd", "state": "missing"}
+            self.vdd_release(delay=0)
+            return {"t": "vdd", "state": "error", "msg": str(exc)}
+        except Exception as exc:
+            self.vdd_release(delay=0)
+            log("Không cắm được màn hình mở rộng:", exc)
+            return {"t": "vdd", "state": "error",
+                    "msg": f"Không cắm được màn hình mở rộng: {exc}"}
+
+    @staticmethod
+    def _monitors():
+        screen._dpi_aware()
+        return sources.monitors()
+
+    def vdd_release(self, delay=3.0):
+        """Rút màn hình mở rộng sau delay giây (huỷ nếu điện thoại xin lại)."""
+        if self._vdd_idx is None:
+            return
+        if self._vdd_unplug:
+            self._vdd_unplug.cancel()
+
+        def unplug():
+            self._vdd_unplug = None
+            idx, self._vdd_idx, self._vdd_ws = self._vdd_idx, None, None
+            if idx is None:
+                return
+            self._spawn(self.run_blocking(self.vdd.remove, idx))
+            log("Đã rút màn hình mở rộng.")
+        self._vdd_unplug = self.loop.call_later(max(0.0, delay), unplug)
 
     def pointer(self, msg):
         """Chạm trên màn hình phụ: (x, y) là vị trí theo tỉ lệ 0..1 trong
@@ -1096,6 +1199,10 @@ class Agent:
             self.clients.discard(ws)
             self._ws_device.pop(ws, None)
             self._screen_last.pop(ws, None)
+            # Điện thoại mất kết nối (tắt màn hình, mất Wi-Fi): đợi một lúc
+            # cho nó kết nối lại rồi mới rút màn hình mở rộng.
+            if ws is self._vdd_ws:
+                self.vdd_release(delay=20)
 
 
 def parse_args():
