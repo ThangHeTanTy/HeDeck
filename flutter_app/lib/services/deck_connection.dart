@@ -158,7 +158,21 @@ class ScreenWindow {
 class ScreenSources {
   final List<ScreenMonitor> monitors;
   final List<ScreenWindow> windows;
-  const ScreenSources(this.monitors, this.windows);
+
+  /// Máy tính đã cài driver màn hình mở rộng (Parsec VDD) chưa.
+  final bool vddInstalled;
+  const ScreenSources(this.monitors, this.windows, this.vddInstalled);
+}
+
+/// Kết quả xin màn hình mở rộng: state là on, missing (chưa cài driver),
+/// installing hoặc error.
+class VddReply {
+  final String state;
+  final int monitor;
+  final int width, height;
+  final String message;
+  const VddReply(this.state,
+      {this.monitor = -1, this.width = 0, this.height = 0, this.message = ''});
 }
 
 /// Kênh liên lạc duy nhất tới agent trên thiết bị.
@@ -262,6 +276,9 @@ class DeckConnection extends ChangeNotifier {
   /// Agent từ bản này mới có chế độ màn hình phụ (chọn màn hình/cửa sổ).
   static const secondScreenAgentVersion = 8;
 
+  /// Agent từ bản này mới cắm được màn hình mở rộng thật (Parsec VDD).
+  static const vddAgentVersion = 9;
+
   /// Nguồn màn hình phụ đang xem không còn (cửa sổ đã đóng, màn hình ảo đã
   /// gỡ): câu báo của agent. Màn hình phụ nghe để mời chọn lại.
   final screenLost = ValueNotifier<String?>(null);
@@ -288,6 +305,7 @@ class DeckConnection extends ChangeNotifier {
   Completer<PairResult>? _pairing;
   Completer<List<RunningProgram>>? _runningReq;
   Completer<ScreenSources>? _sourcesReq;
+  Completer<VddReply>? _vddReq;
   Completer<String>? _adoptReq;
 
   bool get isOnline => state == ConnState.online;
@@ -494,6 +512,25 @@ class DeckConnection extends ChangeNotifier {
     final req = _sourcesReq = Completer<ScreenSources>();
     _send({'t': 'sources'});
     return req.future.timeout(const Duration(seconds: 15),
+        onTimeout: () => throw StateError(t('Thiết bị không trả lời')));
+  }
+
+  /// Xin agent cắm một màn hình mở rộng thật vào Windows, độ phân giải hợp
+  /// với điện thoại ([w]×[h] điểm ảnh thật). Có thể mất vài giây.
+  Future<VddReply> vddOn(int w, int h) =>
+      _vddAsk({'t': 'vdd', 'on': true, 'w': w, 'h': h});
+
+  /// Thôi dùng màn hình mở rộng: agent rút ra sau vài giây.
+  void vddOff() => _send({'t': 'vdd', 'on': false});
+
+  /// Mở bộ cài driver trên máy tính (Windows hỏi quyền Administrator).
+  Future<VddReply> vddInstall() => _vddAsk({'t': 'vdd_install'});
+
+  Future<VddReply> _vddAsk(Map<String, dynamic> msg) {
+    _vddReq?.completeError(StateError(t('Đã thay bằng yêu cầu mới')));
+    final req = _vddReq = Completer<VddReply>();
+    _send(msg);
+    return req.future.timeout(const Duration(seconds: 25),
         onTimeout: () => throw StateError(t('Thiết bị không trả lời')));
   }
 
@@ -819,7 +856,17 @@ class DeckConnection extends ChangeNotifier {
                 .map((e) => f((e as Map).cast<String, dynamic>()))
                 .toList();
         req?.complete(ScreenSources(list('monitors', ScreenMonitor.fromJson),
-            list('windows', ScreenWindow.fromJson)));
+            list('windows', ScreenWindow.fromJson), msg['vdd'] == true));
+        break;
+
+      case 'vdd':
+        final req = _vddReq;
+        _vddReq = null;
+        req?.complete(VddReply('${msg['state'] ?? 'error'}',
+            monitor: (msg['monitor'] as num?)?.toInt() ?? -1,
+            width: (msg['w'] as num?)?.toInt() ?? 0,
+            height: (msg['h'] as num?)?.toInt() ?? 0,
+            message: t(msg['msg'] as String? ?? '')));
         break;
 
       case 'screen_lost':
@@ -842,7 +889,7 @@ class DeckConnection extends ChangeNotifier {
         }
         // Lỗi trả về khi đang chờ danh sách cửa sổ hay đang thêm app thì là
         // lỗi của yêu cầu đó, đừng để màn hình chờ mãi.
-        for (final req in [_runningReq, _adoptReq, _sourcesReq]) {
+        for (final req in [_runningReq, _adoptReq, _sourcesReq, _vddReq]) {
           if (req != null && !req.isCompleted) {
             req.completeError(StateError(lastError!));
           }
@@ -850,6 +897,7 @@ class DeckConnection extends ChangeNotifier {
         _runningReq = null;
         _adoptReq = null;
         _sourcesReq = null;
+        _vddReq = null;
         if (msg['fatal'] == true) {
           final code = msg['code'] as String? ?? '';
           final text = lastError ?? '';

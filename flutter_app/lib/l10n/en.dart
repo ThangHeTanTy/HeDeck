@@ -761,8 +761,6 @@ const en = <String, String>{
       'main display',
   'màn hình ảo — kéo cửa sổ sang đây':
       'virtual display — drag windows onto it',
-  'Muốn điện thoại thành màn hình mở rộng thật (kéo cửa sổ sang)? Trên cửa sổ HeDeck ở máy tính, bấm "Thêm màn hình ảo", rồi trong cài đặt màn hình của Windows chọn "Extend" và độ phân giải gần với điện thoại này: {0}×{1}.':
-      'Want this phone as a real extended display (drag windows onto it)? In the HeDeck window on the PC, click "Thêm màn hình ảo" (Add virtual display), then in Windows display settings choose "Extend" and a resolution close to this phone: {0}×{1}.',
   'Cách điều khiển': 'How to control',
   'Chạm: nhấp · Kéo: cuộn · Giữ rồi thả: chuột phải · Giữ rồi kéo: kéo thả · Chụm: phóng to':
       'Tap: click · Drag: scroll · Hold and release: right-click · Hold and drag: drag · Pinch: zoom',
@@ -794,6 +792,34 @@ const en = <String, String>{
       'Browser opened. When the download finishes, tap HeDeck.apk (in the notification shade or Downloads) and choose "Install". If Google Play Protect asks, choose "Install anyway".',
   'Mở lại link tải':
       'Open the download link again',
+  'Màn hình mở rộng':
+      'Extended display',
+  'Biến điện thoại thành màn hình thứ hai':
+      'Turn this phone into a second display',
+  'Windows nhận như màn hình thật: kéo chuột, kéo cửa sổ sang':
+      'Windows sees a real display: move the mouse and drag windows onto it',
+  'Cần cài driver trên máy tính một lần':
+      'Needs a one-time driver install on the PC',
+  'Windows đã có màn hình mới: kéo chuột hoặc cửa sổ sang bên phải. Đổi vị trí trong Settings → Display.':
+      'Windows now has a new display: move the mouse or drag windows to the right. Rearrange it in Settings → Display.',
+  'Không cắm được màn hình mở rộng':
+      'Could not add the extended display',
+  'Cài màn hình mở rộng':
+      'Install extended display',
+  'Máy tính chưa có driver màn hình ảo (cài một lần, driver của Parsec, đã ký số). Cài ngay? Trên máy tính sẽ hiện hộp hỏi quyền Administrator — bấm Yes.':
+      'The PC has no virtual display driver yet (one-time install of the signed Parsec driver). Install now? The PC will ask for Administrator permission — click Yes.',
+  'Cài trên máy tính':
+      'Install on the PC',
+  'Đang cắm màn hình mở rộng vào Windows…':
+      'Adding the extended display to Windows…',
+  'Trên máy tính: bấm Yes, chờ cửa sổ cài đặt báo xong (khoảng nửa phút), rồi bấm Thử lại.':
+      'On the PC: click Yes and wait for the installer window to finish (about half a minute), then tap Try again.',
+  'Chọn màn hình / cửa sổ khác':
+      'Pick another display / window',
+  'Windows chưa bật màn hình mới. Mở Settings → Display, chọn màn hình mới → Extend these displays':
+      'Windows has not enabled the new display. Open Settings → Display, pick the new display → Extend these displays',
+  'Không thấy màn hình mới trong Windows':
+      'The new display does not show up in Windows',
   'Hiện các nút': 'Show buttons',
   'Thu gọn các nút': 'Hide buttons',
   'Hiện nút nhạc và âm lượng': 'Show music and volume controls',

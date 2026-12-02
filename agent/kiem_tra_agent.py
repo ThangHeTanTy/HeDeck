@@ -276,10 +276,25 @@ def main():
           sources.is_virtual("Virtual Display Driver")
           and not sources.is_virtual("Generic PnP Monitor"))
     tray_src = (HERE / "tray_ui.py").read_text(encoding="utf-8")
-    vd_src = (HERE / "virtual_display.py").read_text(encoding="utf-8")
-    check("cửa sổ agent có nút cài màn hình ảo (bản tự cập nhật không có .bat)",
-          "virtual_display.install()" in tray_src
-          and "winget install --id={PACKAGE}" in vd_src)
+    import parsec_vdd
+    check("cửa sổ agent có nút cài màn hình mở rộng (bản tự cập nhật không có .bat)",
+          "virtual_display.install()" in tray_src)
+    script = parsec_vdd.install_script()
+    check("bộ cài driver màn hình mở rộng kiểm chữ ký số trước khi chạy",
+          "Get-AuthenticodeSignature" in script
+          and script.index("Get-AuthenticodeSignature") < script.index("'/S'")
+          and parsec_vdd.INSTALLER_URL.startswith("https://builds.parsec.app/"))
+    check("chọn độ phân giải màn hình mở rộng hợp với điện thoại",
+          parsec_vdd.pick_mode([(1920, 1080), (1920, 864), (2400, 1080)],
+                               2400, 1080) == (1920, 864)
+          and parsec_vdd.pick_mode([(1920, 1080), (1280, 720)], 2340, 1080)
+          == (1280, 720))
+    check("nhận ra màn hình Parsec và số thứ tự của nó",
+          parsec_vdd.display_index(
+              "\\\\?\\DISPLAY#PSCCDD0#5&1a2b&0&UID258#{e6f07b5f}") == 2
+          and parsec_vdd.display_index("\\\\?\\DISPLAY#GSM5B08#x") is None)
+    check("điện thoại mất kết nối thì rút màn hình mở rộng (sau một lúc chờ)",
+          "self.vdd_release(delay=20)" in source and 'if kind == "vdd"' in source)
     check("agent nối lệnh nguồn và chạm màn hình phụ",
           'if kind == "sources"' in source and 'if kind == "pointer"' in source
           and "screen.capture, level, zoom, last[1], last[0], source" in source)

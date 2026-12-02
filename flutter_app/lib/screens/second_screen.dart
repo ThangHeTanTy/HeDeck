@@ -41,6 +41,10 @@ class _SecondScreenState extends State<SecondScreen> {
   Map<String, int>? _source;
   String _sourceLabel = '';
 
+  /// Màn hình mở rộng thật: agent đã cắm cho máy này (rút khi thoát), đang
+  /// chờ agent cắm, hoặc đang chờ cài driver trên máy tính.
+  bool _vddActive = false, _vddBusy = false, _vddWaitInstall = false;
+
   // ---------------------------------------------------------- khung hình
 
   Timer? _frameTimer;
@@ -112,6 +116,10 @@ class _SecondScreenState extends State<SecondScreen> {
       // Vừa kết nối (lại): mở lần đầu, hoặc xin khung tiếp.
       if (!_started) {
         _start0();
+      } else if (_vddActive) {
+        // Mất kết nối lâu thì agent đã rút màn hình mở rộng; xin cắm lại
+        // (còn cắm thì agent dùng lại, số thứ tự màn hình vẫn đúng).
+        _extend();
       } else {
         _askFrame();
       }
@@ -133,11 +141,15 @@ class _SecondScreenState extends State<SecondScreen> {
     final src = _source;
     if (_dragging && src != null) _conn.pointer(src, 0, 0, 'up');
     if (src != null) _conn.stopScreen();
+    if (_vddActive) _conn.vddOff();
     super.dispose();
   }
 
   bool get _supported =>
       _conn.agentVersion >= DeckConnection.secondScreenAgentVersion;
+
+  bool get _vddSupported =>
+      _conn.agentVersion >= DeckConnection.vddAgentVersion;
 
   /// Mở lần đầu: dùng lại nguồn đã chọn lần trước nếu còn, không thì hỏi.
   Future<void> _start0() async {
@@ -154,6 +166,10 @@ class _SecondScreenState extends State<SecondScreen> {
     }
     if (!mounted) return;
     final saved = _store.secondSource;
+    if (saved == 'x:vdd' && list.vddInstalled && _vddSupported) {
+      _extend();
+      return;
+    }
     if (saved.startsWith('m:')) {
       final id = int.tryParse(saved.substring(2));
       final m = list.monitors.where((m) => m.id == id).firstOrNull;
@@ -179,8 +195,15 @@ class _SecondScreenState extends State<SecondScreen> {
   String _monitorLabel(ScreenMonitor m) =>
       '${t('Màn hình {0}', [m.id + 1])} · ${m.width}×${m.height}';
 
-  void _use(Map<String, int> source, String label, {String? remember}) {
+  void _use(Map<String, int> source, String label,
+      {String? remember, bool vdd = false}) {
+    // Đổi sang nguồn khác: trả lại màn hình mở rộng cho agent rút ra.
+    if (_vddActive && !vdd) {
+      _vddActive = false;
+      _conn.vddOff();
+    }
     setState(() {
+      _vddWaitInstall = false;
       _source = source;
       _sourceLabel = label;
       _zoom = 1;
@@ -198,6 +221,94 @@ class _SecondScreenState extends State<SecondScreen> {
     _hintTimer = Timer(const Duration(seconds: 7), () {
       if (mounted) setState(() => _hint = false);
     });
+  }
+
+  /// Điểm ảnh thật của màn hình điện thoại khi nằm ngang (rộng, cao).
+  (int, int) _phonePx() {
+    final media = MediaQuery.of(context);
+    return (
+      (media.size.longestSide * media.devicePixelRatio).round(),
+      (media.size.shortestSide * media.devicePixelRatio).round(),
+    );
+  }
+
+  /// Màn hình mở rộng thật: agent cắm thêm một màn hình vào Windows (có trong
+  /// Settings → Display, kéo chuột và cửa sổ sang được), rồi xem màn đó.
+  Future<void> _extend() async {
+    if (_vddBusy) return;
+    final (w, h) = _phonePx();
+    setState(() {
+      _vddBusy = true;
+      _vddWaitInstall = false;
+      _sourceLabel = t('Màn hình mở rộng');
+    });
+    VddReply r;
+    try {
+      r = await _conn.vddOn(w, h);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _vddBusy = false);
+      _snack('$e');
+      _openPicker();
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _vddBusy = false);
+    switch (r.state) {
+      case 'on':
+        final first = !_vddActive;
+        _vddActive = true;
+        _use({'monitor': r.monitor},
+            '${t('Màn hình mở rộng')} · ${r.width}×${r.height}',
+            remember: 'x:vdd', vdd: true);
+        if (first) {
+          _snack(t('Windows đã có màn hình mới: kéo chuột hoặc cửa sổ sang '
+              'bên phải. Đổi vị trí trong Settings → Display.'));
+        }
+      case 'missing':
+        await _askInstall();
+      default:
+        _snack(r.message.isEmpty
+            ? t('Không cắm được màn hình mở rộng')
+            : r.message);
+        if (_source == null) _openPicker();
+    }
+  }
+
+  Future<void> _askInstall() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DeckColors.surface,
+        title: Text(t('Cài màn hình mở rộng'),
+            style: TextStyle(color: DeckColors.text, fontSize: 17)),
+        content: Text(
+            t('Máy tính chưa có driver màn hình ảo (cài một lần, driver của '
+                'Parsec, đã ký số). Cài ngay? Trên máy tính sẽ hiện hộp hỏi '
+                'quyền Administrator — bấm Yes.'),
+            style: TextStyle(color: DeckColors.text, height: 1.4)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(t('Để sau'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(t('Cài trên máy tính'))),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (ok != true) {
+      if (_source == null) _openPicker();
+      return;
+    }
+    try {
+      await _conn.vddInstall();
+      if (mounted) setState(() => _vddWaitInstall = true);
+    } catch (e) {
+      _snack('$e');
+      if (_source == null) _openPicker();
+    }
   }
 
   // --------------------------------------------------------- khung hình
@@ -254,11 +365,6 @@ class _SecondScreenState extends State<SecondScreen> {
   }
 
   Future<void> _pick(ScreenSources list) async {
-    final media = MediaQuery.of(context);
-    final phoneW = (media.size.longestSide * media.devicePixelRatio).round();
-    final phoneH = (media.size.shortestSide * media.devicePixelRatio).round();
-    final hasSecond = list.monitors.length > 1;
-
     final picked = await showModalBottomSheet<VoidCallback>(
       context: context,
       isScrollControlled: true,
@@ -276,6 +382,21 @@ class _SecondScreenState extends State<SecondScreen> {
                       fontSize: 16,
                       fontWeight: FontWeight.w600)),
             ),
+            if (_vddSupported) ...[
+              _header(t('Màn hình mở rộng')),
+              ListTile(
+                leading:
+                    Icon(Icons.add_to_queue_rounded, color: DeckColors.accent),
+                title: Text(t('Biến điện thoại thành màn hình thứ hai'),
+                    style: TextStyle(color: DeckColors.text)),
+                subtitle: Text(
+                    list.vddInstalled
+                        ? t('Windows nhận như màn hình thật: kéo chuột, kéo cửa sổ sang')
+                        : t('Cần cài driver trên máy tính một lần'),
+                    style: TextStyle(color: DeckColors.muted, fontSize: 12)),
+                onTap: () => Navigator.pop(ctx, _extend),
+              ),
+            ],
             _header(t('Màn hình')),
             for (final m in list.monitors)
               ListTile(
@@ -297,15 +418,6 @@ class _SecondScreenState extends State<SecondScreen> {
                     ctx,
                     () => _use(_monitorSource(m), _monitorLabel(m),
                         remember: 'm:${m.id}')),
-              ),
-            if (!hasSecond)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                child: Text(
-                    t('Muốn điện thoại thành màn hình mở rộng thật (kéo cửa sổ sang)? Trên cửa sổ HeDeck ở máy tính, bấm "Thêm màn hình ảo", rồi trong cài đặt màn hình của Windows chọn "Extend" và độ phân giải gần với điện thoại này: {0}×{1}.',
-                        [phoneW, phoneH]),
-                    style: TextStyle(
-                        color: DeckColors.muted, fontSize: 12, height: 1.45)),
               ),
             _header(t('Cửa sổ')),
             if (list.windows.isEmpty)
@@ -633,6 +745,31 @@ class _SecondScreenState extends State<SecondScreen> {
     }
     if (!_conn.isOnline) {
       return _message(Icons.wifi_off_rounded, t('Chưa kết nối máy tính'));
+    }
+    if (_vddBusy) {
+      return _message(Icons.add_to_queue_rounded,
+          t('Đang cắm màn hình mở rộng vào Windows…'));
+    }
+    if (_vddWaitInstall && _source == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.downloading_rounded,
+                color: Colors.white54, size: 32),
+            const SizedBox(height: 10),
+            Text(
+                t('Trên máy tính: bấm Yes, chờ cửa sổ cài đặt báo xong (khoảng nửa phút), rồi bấm Thử lại.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 14)),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: _extend, child: Text(t('Thử lại'))),
+            TextButton(
+                onPressed: _openPicker,
+                child: Text(t('Chọn màn hình / cửa sổ khác'))),
+          ]),
+        ),
+      );
     }
     if (_source == null) return const SizedBox.shrink();
     return ValueListenableBuilder<ScreenFrame?>(
