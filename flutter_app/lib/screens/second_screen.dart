@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -50,11 +51,12 @@ class _SecondScreenState extends State<SecondScreen> {
   Timer? _frameTimer;
   Timer? _stallTimer;
   DateTime _askedAt = DateTime.fromMillisecondsSinceEpoch(0);
-  Uint8List? _lastJpeg;
+  ui.Image? _lastImage;
 
   /// Đang có hình thay đổi thì xin dày; đứng yên thì thưa lại cho đỡ tốn.
-  static const _minGap = Duration(milliseconds: 60);
-  static const _idleGap = Duration(milliseconds: 220);
+  /// Agent chỉ gửi phần đổi và con trỏ đi luồng riêng, nên xin dày được.
+  static const _minGap = Duration(milliseconds: 30);
+  static const _idleGap = Duration(milliseconds: 200);
 
   double _zoom = 1;
 
@@ -209,7 +211,7 @@ class _SecondScreenState extends State<SecondScreen> {
       _zoom = 1;
       _shown = null;
     });
-    _conn.screen.value = null;
+    _conn.resetScreen();
     if (remember != null) _store.setSecondSource(remember);
     _askFrame();
     _showHint();
@@ -334,8 +336,8 @@ class _SecondScreenState extends State<SecondScreen> {
     final frame = _conn.screen.value;
     if (frame == null || _source == null) return;
     _stallTimer?.cancel();
-    final idle = identical(frame.jpeg, _lastJpeg);
-    _lastJpeg = frame.jpeg;
+    final idle = identical(frame.image, _lastImage);
+    _lastImage = frame.image;
     final wait =
         (idle ? _idleGap : _minGap) - DateTime.now().difference(_askedAt);
     _frameTimer?.cancel();
@@ -775,8 +777,8 @@ class _SecondScreenState extends State<SecondScreen> {
     return ValueListenableBuilder<ScreenFrame?>(
       valueListenable: _conn.screen,
       builder: (context, frame, _) {
-        final jpeg = frame?.jpeg;
-        if (frame == null || jpeg == null || frame.screenW <= 0) {
+        final image = frame?.image;
+        if (frame == null || image == null || frame.screenW <= 0) {
           return const Center(
             child: SizedBox(
                 width: 22,
@@ -789,31 +791,45 @@ class _SecondScreenState extends State<SecondScreen> {
           final scale = math.min(box.maxWidth / cw, box.maxHeight / ch);
           final w = cw * scale, h = ch * scale;
           final left = (box.maxWidth - w) / 2, top = (box.maxHeight - h) / 2;
-          _pic = Rect.fromLTWH(left, top, w, h);
+          final pic = _pic = Rect.fromLTWH(left, top, w, h);
           _shown = frame;
-          final hot = PcCursor.hotspot(frame.cursorKind);
-          final px = left + (frame.cursorX - frame.cropX) * scale;
-          final py = top + (frame.cursorY - frame.cropY) * scale;
-          final showCursor = frame.cursorX >= 0 &&
-              frame.cursorKind != 0 &&
-              _pic.contains(Offset(px, py));
           return Stack(clipBehavior: Clip.hardEdge, children: [
             Positioned(
               left: left,
               top: top,
               width: w,
               height: h,
-              child: Image.memory(jpeg,
-                  gaplessPlayback: true,
+              child: RawImage(
+                  image: image,
                   fit: BoxFit.fill,
                   filterQuality: FilterQuality.medium),
             ),
-            if (showCursor)
-              Positioned(
-                left: px - hot.dx,
-                top: py - hot.dy,
-                child: IgnorePointer(child: PcCursor(kind: frame.cursorKind)),
+            // Con trỏ vẽ riêng, theo luồng con trỏ 60 lần/giây của agent
+            // (mới hơn con trỏ đi kèm khung hình), nên chuột mượt.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ValueListenableBuilder<(int, int, int)?>(
+                  valueListenable: _conn.cursor,
+                  builder: (context, live, _) {
+                    final (cx, cy, kind) = live ??
+                        (frame.cursorX, frame.cursorY, frame.cursorKind);
+                    final px = left + (cx - frame.cropX) * scale;
+                    final py = top + (cy - frame.cropY) * scale;
+                    if (cx < 0 || kind == 0 || !pic.contains(Offset(px, py))) {
+                      return const SizedBox.shrink();
+                    }
+                    final hot = PcCursor.hotspot(kind);
+                    return Stack(children: [
+                      Positioned(
+                        left: px - hot.dx,
+                        top: py - hot.dy,
+                        child: PcCursor(kind: kind),
+                      ),
+                    ]);
+                  },
+                ),
               ),
+            ),
           ]);
         });
       },

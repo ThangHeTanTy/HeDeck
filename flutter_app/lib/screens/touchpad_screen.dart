@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -198,6 +199,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _conn = context.read<DeckConnection>();
     _text.addListener(_onText);
     _conn.screen.addListener(_onFrame);
+    _conn.cursor.addListener(_onCursor);
     WidgetsBinding.instance.addPostFrameCallback((_) => _askFrame());
   }
 
@@ -214,7 +216,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   /// giây, đủ để chấm con trỏ vẫn theo kịp), đỡ cho máy tính phải chụp liên tục.
   static const _minGap = Duration(milliseconds: 100);
   static const _idleGap = Duration(milliseconds: 250);
-  Uint8List? _lastJpeg;
+  ui.Image? _lastImage;
 
   /// Mức phóng to 1..4. Agent cắt vùng quanh con trỏ ở độ phân giải gốc.
   double _zoom = 1;
@@ -258,12 +260,16 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _stallTimer = Timer(const Duration(seconds: 4), _askFrame);
   }
 
+  /// Vị trí thật của con trỏ vừa tới (luồng con trỏ 60 lần/giây): bỏ phần
+  /// đoán trước, vẽ đúng chỗ thật.
+  void _onCursor() => _pred.value = Offset.zero;
+
   void _onFrame() {
     final frame = _conn.screen.value;
     if (frame == null) return;
     _stallTimer?.cancel();
-    final idle = identical(frame.jpeg, _lastJpeg);
-    _lastJpeg = frame.jpeg;
+    final idle = identical(frame.image, _lastImage);
+    _lastImage = frame.image;
     _pred.value = Offset.zero;
     final wait =
         (idle ? _idleGap : _minGap) - DateTime.now().difference(_askedAt);
@@ -317,6 +323,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   @override
   void dispose() {
     _conn.screen.removeListener(_onFrame);
+    _conn.cursor.removeListener(_onCursor);
     _pred.dispose();
     _frameTimer?.cancel();
     _stallTimer?.cancel();
@@ -501,8 +508,8 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     return ValueListenableBuilder<ScreenFrame?>(
       valueListenable: _conn.screen,
       builder: (context, frame, _) {
-        final jpeg = frame?.jpeg;
-        if (frame == null || jpeg == null || frame.screenW <= 0) {
+        final image = frame?.image;
+        if (frame == null || image == null || frame.screenW <= 0) {
           return Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const SizedBox(
@@ -521,46 +528,49 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
           final scale = math.min(box.maxWidth / cw, box.maxHeight / ch);
           final w = cw * scale, h = ch * scale;
           final left = (box.maxWidth - w) / 2, top = (box.maxHeight - h) / 2;
-          final hot = PcCursor.hotspot(frame.cursorKind);
           return Stack(clipBehavior: Clip.hardEdge, children: [
             Positioned(
               left: left,
               top: top,
               width: w,
               height: h,
-              child: Image.memory(jpeg,
-                  gaplessPlayback: true,
+              child: RawImage(
+                  image: image,
                   fit: BoxFit.fill,
                   filterQuality: FilterQuality.medium),
             ),
-            if (frame.cursorX >= 0 && frame.cursorKind != 0)
-              Positioned.fill(
-                child: ValueListenableBuilder<Offset>(
-                  valueListenable: _pred,
-                  builder: (context, pred, _) {
-                    final sx = (frame.cursorX + pred.dx)
-                        .clamp(0, frame.screenW - 1)
-                        .toDouble();
-                    final sy = (frame.cursorY + pred.dy)
-                        .clamp(0, frame.screenH - 1)
-                        .toDouble();
-                    final px = left + (sx - frame.cropX) * scale;
-                    final py = top + (sy - frame.cropY) * scale;
-                    final inside = px >= left &&
-                        py >= top &&
-                        px <= left + w &&
-                        py <= top + h;
-                    return Stack(children: [
-                      if (inside)
-                        Positioned(
-                          left: px - hot.dx,
-                          top: py - hot.dy,
-                          child: PcCursor(kind: frame.cursorKind),
-                        ),
-                    ]);
-                  },
-                ),
+            Positioned.fill(
+              child: ListenableBuilder(
+                // Con trỏ thật từ luồng riêng (nếu agent có) cộng phần
+                // đoán trước theo ngón tay cho cảm giác tức thì.
+                listenable: Listenable.merge([_pred, _conn.cursor]),
+                builder: (context, _) {
+                  final pred = _pred.value;
+                  final (cx, cy, kind) = _conn.cursor.value ??
+                      (frame.cursorX, frame.cursorY, frame.cursorKind);
+                  if (cx < 0 || kind == 0) return const SizedBox.shrink();
+                  final hot = PcCursor.hotspot(kind);
+                  final sx =
+                      (cx + pred.dx).clamp(0, frame.screenW - 1).toDouble();
+                  final sy =
+                      (cy + pred.dy).clamp(0, frame.screenH - 1).toDouble();
+                  final px = left + (sx - frame.cropX) * scale;
+                  final py = top + (sy - frame.cropY) * scale;
+                  final inside = px >= left &&
+                      py >= top &&
+                      px <= left + w &&
+                      py <= top + h;
+                  return Stack(children: [
+                    if (inside)
+                      Positioned(
+                        left: px - hot.dx,
+                        top: py - hot.dy,
+                        child: PcCursor(kind: kind),
+                      ),
+                  ]);
+                },
               ),
+            ),
             if (_zoom > 1)
               Positioned(
                 left: left + 8,

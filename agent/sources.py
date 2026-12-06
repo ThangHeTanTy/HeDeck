@@ -170,15 +170,14 @@ def rect_of(kind, value):
 
 def grab(kind, value, rect):
     """Ảnh của nguồn (PIL.Image)."""
-    from PIL import ImageGrab
-
     x, y, w, h = rect
     if kind == "window":
         img = _print_window(value, rect)
         if img is not None:
             return img
     # Màn hình, hoặc cửa sổ không tự vẽ ra được: chụp đúng vùng đó trên màn.
-    return ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True)
+    import screen
+    return screen.grab_rect(x, y, w, h)
 
 
 def _print_window(hwnd, rect):

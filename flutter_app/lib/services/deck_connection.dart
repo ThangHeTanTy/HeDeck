@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -63,10 +64,10 @@ class SessionInfo {
   }
 }
 
-/// Một khung hình màn hình máy tính. [jpeg] null nghĩa là vùng đang xem
-/// không đổi so với khung trước, chỉ có con trỏ mới.
+/// Một khung hình màn hình máy tính, đã giải mã sẵn thành ảnh để vẽ.
+/// [image] giữ nguyên đối tượng khi màn hình không đổi (chỉ con trỏ mới).
 class ScreenFrame {
-  final Uint8List? jpeg;
+  final ui.Image? image;
   final int screenW, screenH;
   final int cursorX, cursorY;
 
@@ -79,7 +80,7 @@ class ScreenFrame {
   final int cursorKind;
 
   const ScreenFrame(
-      this.jpeg,
+      this.image,
       this.screenW,
       this.screenH,
       this.cursorX,
@@ -90,35 +91,72 @@ class ScreenFrame {
       this.cropH,
       this.cursorKind);
 
-  ScreenFrame withImage(Uint8List? image) => ScreenFrame(image, screenW,
-      screenH, cursorX, cursorY, cropX, cropY, cropW, cropH, cursorKind);
+  ScreenFrame withImage(ui.Image? image) => ScreenFrame(image, screenW, screenH,
+      cursorX, cursorY, cropX, cropY, cropW, cropH, cursorKind);
+}
 
-  /// Đọc gói nhị phân agent gửi (xem agent/screen.py). Hiểu cả bản cũ HDS1.
-  static ScreenFrame? parse(Uint8List b) {
+/// Một mảnh ảnh (phần màn hình vừa đổi) trong gói HDS3.
+class ScreenTile {
+  final int x, y, w, h;
+  final Uint8List jpeg;
+  const ScreenTile(this.x, this.y, this.w, this.h, this.jpeg);
+}
+
+/// Gói khung hình agent gửi (xem agent/screen.py), chưa giải mã ảnh.
+class ScreenPacket {
+  /// Phần đầu: kích thước, con trỏ, vùng cắt. Ảnh để trống.
+  final ScreenFrame meta;
+
+  /// Cỡ ảnh đầy đủ (pixel ảnh gửi đi). 0 nghĩa là màn hình không đổi.
+  final int imageW, imageH;
+
+  /// Cả ảnh (HDS1/HDS2), hoặc null.
+  final Uint8List? jpeg;
+
+  /// Các mảnh vừa đổi (HDS3), hoặc null.
+  final List<ScreenTile>? tiles;
+
+  const ScreenPacket(
+      this.meta, this.imageW, this.imageH, this.jpeg, this.tiles);
+
+  /// Đọc gói nhị phân. Hiểu cả bản cũ HDS1, HDS2.
+  static ScreenPacket? parse(Uint8List b) {
     if (b.length < 16) return null;
     final magic = String.fromCharCodes(b.sublist(0, 4));
     final d = ByteData.sublistView(b);
+    final fw = d.getUint16(4), fh = d.getUint16(6);
     final sw = d.getUint16(8), sh = d.getUint16(10);
     final cx = d.getInt16(12), cy = d.getInt16(14);
     // Chép ra mảng riêng: bộ giải mã ảnh của bản web đọc sai khi ảnh chỉ
     // là một đoạn giữa của gói tin.
     if (magic == 'HDS1') {
-      return ScreenFrame(b.length > 16 ? b.sublist(16) : null, sw, sh, cx, cy,
-          0, 0, sw, sh, 1);
+      return ScreenPacket(ScreenFrame(null, sw, sh, cx, cy, 0, 0, sw, sh, 1),
+          fw, fh, b.length > 16 ? b.sublist(16) : null, null);
     }
-    if (magic != 'HDS2' || b.length < 25) return null;
-    return ScreenFrame(
-      b.length > 25 ? b.sublist(25) : null,
-      sw,
-      sh,
-      cx,
-      cy,
-      d.getUint16(16),
-      d.getUint16(18),
-      d.getUint16(20),
-      d.getUint16(22),
-      b[24],
-    );
+    if ((magic != 'HDS2' && magic != 'HDS3') || b.length < 25) return null;
+    final meta = ScreenFrame(null, sw, sh, cx, cy, d.getUint16(16),
+        d.getUint16(18), d.getUint16(20), d.getUint16(22), b[24]);
+    if (magic == 'HDS2') {
+      return ScreenPacket(
+          meta, fw, fh, b.length > 25 ? b.sublist(25) : null, null);
+    }
+    if (b.length < 27) return null;
+    final count = d.getUint16(25);
+    var off = 27;
+    final tiles = <ScreenTile>[];
+    for (var i = 0; i < count; i++) {
+      if (off + 12 > b.length) return null;
+      final len = d.getUint32(off + 8);
+      if (off + 12 + len > b.length) return null;
+      tiles.add(ScreenTile(
+          d.getUint16(off),
+          d.getUint16(off + 2),
+          d.getUint16(off + 4),
+          d.getUint16(off + 6),
+          b.sublist(off + 12, off + 12 + len)));
+      off += 12 + len;
+    }
+    return ScreenPacket(meta, fw, fh, null, tiles);
   }
 }
 
@@ -269,6 +307,16 @@ class DeckConnection extends ChangeNotifier {
   /// Khung hình màn hình máy tính mới nhất. Tách khỏi notifyListeners để
   /// mỗi khung hình chỉ vẽ lại ảnh, không dựng lại cả app.
   final screen = ValueNotifier<ScreenFrame?>(null);
+
+  /// Con trỏ từ luồng riêng của agent (x, y, loại), 60 lần/giây khi nó di
+  /// chuyển — mới hơn con trỏ trong khung hình. Null khi chưa có.
+  final cursor = ValueNotifier<(int, int, int)?>(null);
+
+  /// Chưa có ảnh nền để ghép mảnh: xin agent gửi cả ảnh.
+  bool _needFullFrame = true;
+
+  /// Giải mã và ghép khung hình lần lượt, đúng thứ tự nhận.
+  Future<void> _frameChain = Future.value();
 
   /// Agent từ bản này mới gửi được màn hình và nhận trạm bật máy.
   static const screenAgentVersion = 7;
@@ -497,6 +545,9 @@ class DeckConnection extends ChangeNotifier {
   /// [zoom] 1..4: agent cắt vùng quanh con trỏ, gửi ở độ phân giải gốc.
   /// [source] của chế độ màn hình phụ: {'monitor': i} hoặc {'window': hwnd};
   /// bỏ trống là màn hình chính.
+  ///
+  /// Xin kèm: chỉ gửi phần đổi ("tiles"), luồng con trỏ riêng ("cursor"),
+  /// và cả ảnh ("full") khi chưa có ảnh nền. Agent cũ bỏ qua các trường này.
   void requestScreen(String level,
           {double zoom = 1, Map<String, int>? source}) =>
       _send({
@@ -504,6 +555,9 @@ class DeckConnection extends ChangeNotifier {
         'level': level,
         'zoom': zoom,
         if (source != null) 'source': source,
+        'tiles': true,
+        'cursor': true,
+        if (_needFullFrame || screen.value?.image == null) 'full': true,
       });
 
   /// Các màn hình và cửa sổ trên máy tính, để chọn làm màn hình phụ.
@@ -550,7 +604,14 @@ class DeckConnection extends ChangeNotifier {
 
   void stopScreen() {
     _send({'t': 'screen', 'off': true});
+    resetScreen();
+  }
+
+  /// Bỏ ảnh đang có (đổi nguồn xem): lần xin sau agent gửi lại cả ảnh.
+  void resetScreen() {
     screen.value = null;
+    cursor.value = null;
+    _needFullFrame = true;
   }
 
   /// Bật/tắt vai trò trạm bật máy của điện thoại này. [ip] là địa chỉ
@@ -699,6 +760,58 @@ class DeckConnection extends ChangeNotifier {
   void watchVolume(Iterable<String> appIds) =>
       _send({'t': 'watch_volume', 'app_ids': appIds.toList()});
 
+  // ---------------------------------------------------------- khung hình
+
+  static Future<ui.Image> _decode(Uint8List bytes) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  /// Dựng ảnh cho gói vừa nhận: cả ảnh, giữ ảnh cũ, hoặc ghép các mảnh đổi
+  /// lên ảnh cũ.
+  Future<void> _applyFrame(ScreenPacket pkt) async {
+    final old = screen.value?.image;
+    final jpeg = pkt.jpeg;
+    final tiles = pkt.tiles;
+    if (jpeg != null && jpeg.isNotEmpty) {
+      final img = await _decode(jpeg);
+      _needFullFrame = false;
+      screen.value = pkt.meta.withImage(img);
+      return;
+    }
+    if (tiles == null) {
+      // Không đổi: giữ ảnh cũ, chỉ cập nhật con trỏ.
+      if (old == null) _needFullFrame = true;
+      screen.value = pkt.meta.withImage(old);
+      return;
+    }
+    if (old == null || old.width != pkt.imageW || old.height != pkt.imageH) {
+      // Không có ảnh nền khớp cỡ (vừa đổi nguồn): xin lại cả ảnh.
+      _needFullFrame = true;
+      screen.value = pkt.meta.withImage(old);
+      return;
+    }
+    final parts = [for (final t in tiles) (t, await _decode(t.jpeg))];
+    final rec = ui.PictureRecorder();
+    final canvas = ui.Canvas(rec);
+    final paint = ui.Paint()..filterQuality = ui.FilterQuality.none;
+    canvas.drawImage(old, ui.Offset.zero, paint);
+    for (final (t, img) in parts) {
+      canvas.drawImage(img, ui.Offset(t.x.toDouble(), t.y.toDouble()), paint);
+    }
+    final picture = rec.endRecording();
+    final img = await picture.toImage(pkt.imageW, pkt.imageH);
+    picture.dispose();
+    for (final (_, part) in parts) {
+      part.dispose();
+    }
+    screen.value = pkt.meta.withImage(img);
+  }
+
   // -------------------------------------------------------------- nhận tin
 
   void _onMessage(dynamic raw) {
@@ -711,14 +824,21 @@ class DeckConnection extends ChangeNotifier {
               : raw is List<int>
                   ? Uint8List.fromList(raw)
                   : null;
-      final frame = bytes == null ? null : ScreenFrame.parse(bytes);
-      if (frame != null) {
-        final old = screen.value;
-        // Màn hình không đổi: giữ ảnh cũ, chỉ cập nhật con trỏ.
-        screen.value = frame.jpeg != null || old == null
-            ? frame
-            : frame.withImage(old.jpeg);
+      if (bytes == null || bytes.length < 9) return;
+      // Luồng con trỏ: 9 byte "HDC1", x, y, loại.
+      if (bytes[0] == 0x48 &&
+          bytes[1] == 0x44 &&
+          bytes[2] == 0x43 &&
+          bytes[3] == 0x31) {
+        final d = ByteData.sublistView(bytes);
+        cursor.value = (d.getInt16(4), d.getInt16(6), bytes[8]);
+        return;
       }
+      final pkt = ScreenPacket.parse(bytes);
+      if (pkt == null) return;
+      _frameChain = _frameChain
+          .then((_) => _applyFrame(pkt))
+          .catchError((Object e) => debugPrint('HeDeck: lỗi khung hình ($e)'));
       return;
     }
     late final Map<String, dynamic> msg;

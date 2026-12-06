@@ -47,7 +47,7 @@ ALLOW_MACROS = True        # đặt False nếu không muốn điện thoại g�
 # Tăng mỗi khi giao thức với app thay đổi. App so số này để báo người dùng
 # chạy lại agent sau khi cập nhật code — pull code xong mà quên tắt cửa sổ
 # agent cũ thì nó vẫn chạy bản cũ, mọi tính năng mới im lặng không hoạt động.
-AGENT_VERSION = 9
+AGENT_VERSION = 10
 # đặt False nếu không muốn điện thoại điều khiển chuột và gõ phím từ xa
 ALLOW_REMOTE_INPUT = True
 ALLOW_POWER = True         # đặt False nếu không muốn điện thoại tắt/ngủ máy
@@ -130,6 +130,8 @@ class Agent:
         # lại ảnh giống hệt; và ai đang xem, để báo trong log một lần.
         self._screen_last = {}
         self._screen_busy = set()
+        # Điện thoại xin luồng con trỏ riêng: ws -> nguồn đang xem.
+        self._cursor_ws = {}
         # Màn hình mở rộng thật (Parsec VDD): số thứ tự màn hình đang cắm, kết
         # nối đang dùng nó, và hẹn giờ rút ra khi không còn ai dùng.
         self.vdd = parsec_vdd.Vdd()
@@ -398,11 +400,13 @@ class Agent:
             except Exception:
                 pass
 
-    async def send_screen(self, ws, level, zoom=1.0, source=None):
+    async def send_screen(self, ws, level, zoom=1.0, source=None,
+                          tiles=False, full=False):
         """Gửi một khung màn hình. Điện thoại nhận xong mới xin khung sau.
 
         source: nguồn của chế độ màn hình phụ (sources.parse), None là màn
-        hình chính như touchpad."""
+        hình chính như touchpad. tiles: điện thoại ghép được mảnh, chỉ gửi
+        phần đổi. full: điện thoại mất ảnh nền, gửi lại cả ảnh."""
         if ws in self._screen_busy:
             return
         self._screen_busy.add(ws)
@@ -411,14 +415,12 @@ class Agent:
                 name = self.state["devices"].get(
                     self._ws_device.get(ws, ""), {}).get("name", "Điện thoại")
                 log(f"{name} đang xem màn hình máy này.")
-            last = self._screen_last.get(ws) or (None, None, None)
-            if last[2] != source:          # đổi nguồn: gửi lại ảnh đầy đủ
-                last = (None, None, None)
-            packet, digest, crop = await self.run_blocking(
-                screen.capture, level, zoom, last[1], last[0], source)
-            # Nhớ vân tay và vùng cắt để lần sau khỏi gửi lại ảnh giống hệt,
-            # và vùng phóng to đứng yên khi con trỏ chưa tới mép.
-            self._screen_last[ws] = (digest, crop, source)
+            state = None if full else self._screen_last.get(ws)
+            packet, state = await self.run_blocking(
+                screen.capture, level, zoom, state, source, tiles)
+            # Nhớ vân tay, vùng cắt, các ô để lần sau chỉ gửi phần đổi, và
+            # vùng phóng to đứng yên khi con trỏ chưa tới mép.
+            self._screen_last[ws] = state
             await ws.send(packet)
         except websockets.ConnectionClosed:
             pass
@@ -432,6 +434,24 @@ class Agent:
             log("Không chụp được màn hình:", exc)
         finally:
             self._screen_busy.discard(ws)
+
+    async def cursor_loop(self, ws):
+        """Gửi vị trí con trỏ 60 lần/giây (chỉ khi nó đổi) cho điện thoại đang
+        xem màn hình: chuột mượt dù khung hình chưa kịp tới. Mỗi gói 9 byte."""
+        last = None
+        while ws in self._cursor_ws and ws in self.clients:
+            try:
+                pos = screen.cursor_in(self._cursor_ws[ws])
+            except Exception:
+                pos = None
+            if pos is not None and pos != last:
+                last = pos
+                try:
+                    await ws.send(screen.cursor_packet(*pos))
+                except websockets.ConnectionClosed:
+                    break
+            await asyncio.sleep(1 / 60)
+        self._cursor_ws.pop(ws, None)
 
     async def update_loop(self):
         """Hỏi GitHub bản mới lúc khởi động rồi cứ 12 giờ một lần.
@@ -688,6 +708,7 @@ class Agent:
             if not ALLOW_SCREEN_VIEW:
                 return {"t": "error", "msg": "Máy tính đã tắt chế độ xem màn hình"}
             if msg.get("off"):
+                self._cursor_ws.pop(ws, None)
                 if self._screen_last.pop(ws, None) is not None:
                     log("Đã ngừng xem màn hình.")
                 return None
@@ -695,9 +716,14 @@ class Agent:
                 source = sources.parse(msg.get("source"))
             except ValueError as exc:
                 return {"t": "error", "msg": str(exc)}
+            if msg.get("cursor"):
+                fresh = ws not in self._cursor_ws
+                self._cursor_ws[ws] = source
+                if fresh:
+                    self._spawn(self.cursor_loop(ws))
             self._spawn(self.send_screen(
                 ws, str(msg.get("level", "mid")), msg.get("zoom", 1.0),
-                source))
+                source, bool(msg.get("tiles")), bool(msg.get("full"))))
             return None
 
         if kind == "sources":
@@ -1199,6 +1225,7 @@ class Agent:
             self.clients.discard(ws)
             self._ws_device.pop(ws, None)
             self._screen_last.pop(ws, None)
+            self._cursor_ws.pop(ws, None)
             # Điện thoại mất kết nối (tắt màn hình, mất Wi-Fi): đợi một lúc
             # cho nó kết nối lại rồi mới rút màn hình mở rộng.
             if ws is self._vdd_ws:
