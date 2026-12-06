@@ -12,6 +12,7 @@ import '../l10n/l10n.dart';
 import '../models/deck.dart';
 import '../services/deck_connection.dart';
 import '../services/link_restore.dart';
+import '../services/charging.dart';
 import '../services/store.dart';
 import '../services/wake_on_lan.dart';
 import '../services/wake_relay.dart';
@@ -29,6 +30,7 @@ import 'tile_edit_screen.dart';
 import 'perf_screen.dart';
 import 'touchpad_screen.dart';
 import 'second_screen.dart';
+import 'standby_screen.dart';
 
 class DeckScreen extends StatefulWidget {
   const DeckScreen({super.key});
@@ -61,6 +63,43 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && !context.read<DeckConnection>().isOnline) setState(() {});
     });
+    _armIdle();
+  }
+
+  // ------------------------------------------------------- màn hình chờ
+
+  Timer? _idleTimer;
+  int _idleMinutes = -1;
+
+  /// Đếm lại thời gian không chạm (gọi mỗi lần chạm và khi đổi thiết lập).
+  void _armIdle() {
+    _idleTimer?.cancel();
+    final m = _idleMinutes = context.read<Store>().standby.autoMinutes;
+    if (m <= 0) return;
+    _idleTimer = Timer(Duration(minutes: m), _idleFired);
+  }
+
+  /// Hết thời gian không chạm: vào màn hình chờ nếu deck đang ở trên cùng
+  /// (không đang sửa ô, không ở touchpad...) và đang sạc (Android).
+  Future<void> _idleFired() async {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent || _editing) {
+      _armIdle();
+      return;
+    }
+    if (await isCharging() == false) {
+      _armIdle();
+      return;
+    }
+    if (mounted) await _openStandby();
+  }
+
+  Future<void> _openStandby() async {
+    _idleTimer?.cancel();
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const StandbyScreen()));
+    if (mounted) _armIdle();
   }
 
   @override
@@ -68,6 +107,7 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _connRef.removeListener(_followForeground);
     _tick?.cancel();
+    _idleTimer?.cancel();
     for (final t in _wakeTimers) {
       t.cancel();
     }
@@ -752,6 +792,11 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
                 _sheetItem(
                     Icons.bolt_rounded, t('Tự mở trang này khi…'), 'auto'),
                 Divider(height: 1, color: DeckColors.line),
+                _sheetItem(
+                    Icons.nightlight_round, t('Màn hình chờ'), 'standby'),
+                _sheetItem(Icons.tune_rounded, t('Tuỳ chỉnh màn hình chờ'),
+                    'standbySettings'),
+                Divider(height: 1, color: DeckColors.line),
                 _sheetItem(Icons.refresh_rounded,
                     t('Quét lại ứng dụng trên thiết bị'), 'rescan'),
                 _sheetItem(Icons.add_rounded, t('Thêm trang'), 'addPage'),
@@ -811,6 +856,12 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
         break;
       case 'update':
         await showUpdateDialog(context);
+        break;
+      case 'standby':
+        await _openStandby();
+        break;
+      case 'standbySettings':
+        await showStandbySettings(context);
         break;
       case 'wakepage':
         await _wakePageDialog();
@@ -1191,40 +1242,50 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
     final store = context.watch<Store>();
     final conn = context.watch<DeckConnection>();
 
+    // Đổi thời gian tự vào màn hình chờ trong bảng tuỳ chỉnh: đếm lại.
+    if (store.standby.autoMinutes != _idleMinutes) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _armIdle();
+      });
+    }
     return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-              child: Column(
-                children: [
-                  // Chừa chỗ bên trái cho logo nằm đè lên
-                  SizedBox(
-                    height: 52,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 62),
-                      child: _statusBar(conn, store),
+      body: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _armIdle(),
+        child: SafeArea(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                child: Column(
+                  children: [
+                    // Chừa chỗ bên trái cho logo nằm đè lên
+                    SizedBox(
+                      height: 52,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 62),
+                        child: _statusBar(conn, store),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: PageView.builder(
-                      controller: _pager,
-                      itemCount: store.pages.length,
-                      onPageChanged: (i) => setState(() => _page = i),
-                      itemBuilder: (_, i) => _grid(i, store, conn),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: PageView.builder(
+                        controller: _pager,
+                        itemCount: store.pages.length,
+                        onPageChanged: (i) => setState(() => _page = i),
+                        itemBuilder: (_, i) => _grid(i, store, conn),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  _bottomBar(store),
-                ],
+                    const SizedBox(height: 8),
+                    _bottomBar(store),
+                  ],
+                ),
               ),
-            ),
-            // Vẽ sau cùng nên luôn nằm trên lưới ô, không bị che mất góc
-            Positioned(left: 8, top: 2, child: _logo()),
-          ],
+              // Vẽ sau cùng nên luôn nằm trên lưới ô, không bị che mất góc
+              Positioned(left: 8, top: 2, child: _logo()),
+            ],
+          ),
         ),
       ),
     );

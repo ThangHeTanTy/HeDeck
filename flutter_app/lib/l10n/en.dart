@@ -820,6 +820,76 @@ const en = <String, String>{
       'Windows has not enabled the new display. Open Settings → Display, pick the new display → Extend these displays',
   'Không thấy màn hình mới trong Windows':
       'The new display does not show up in Windows',
+  'Tuỳ chỉnh màn hình chờ':
+      'Customize standby',
+  'tải {0}%':
+      'load {0}%',
+  'Nhạc trên PC':
+      'Music on the PC',
+  'âm lượng {0}%':
+      'volume {0}%',
+  'Số lớn':
+      'Big digits',
+  'Kim + lịch':
+      'Analog + calendar',
+  'Ban đêm':
+      'Night',
+  'Đồng hồ + máy tính':
+      'Clock + PC',
+  'Màn hình chờ':
+      'Standby',
+  'Màu chữ':
+      'Text colour',
+  'Đồng hồ 24 giờ':
+      '24-hour clock',
+  'Hiện giây':
+      'Show seconds',
+  'Hiện ngày':
+      'Show date',
+  'Chế độ đêm':
+      'Night mode',
+  '22:00 – 6:00: chữ đỏ mờ, không chói':
+      '22:00 – 6:00: dim red digits, easy on the eyes',
+  'Tự vào màn hình chờ':
+      'Enter standby automatically',
+  'khi không chạm vào deck (điện thoại Android: khi đang sạc)':
+      'when the deck is not touched (Android phones: while charging)',
+  'Tắt':
+      'Off',
+  '{0} phút':
+      '{0} min',
+  'Chạm vào màn hình chờ để hiện nút quay lại và nút tuỳ chỉnh.':
+      'Tap the standby screen to show the back and customize buttons.',
+  'cập nhật mỗi giây':
+      'updated every second',
+  'Mượt':
+      'Smooth',
+  'Ổn':
+      'OK',
+  'Giật':
+      'Choppy',
+  '60 GIÂY':
+      '60 SECONDS',
+  'tải CPU':
+      'CPU load',
+  'XUNG':
+      'CLOCK',
+  'CÔNG SUẤT':
+      'POWER',
+  '{0} LUỒNG':
+      '{0} THREADS',
+  'tải GPU':
+      'GPU load',
+  'QUẠT':
+      'FAN',
+  '{0} / {1} GB đang dùng':
+      '{0} / {1} GB in use',
+  'MẠNG':
+      'NETWORK',
+  'TẢI XUỐNG':
+      'DOWNLOAD',
+  'TẢI LÊN':
+      'UPLOAD',
   'Hiện các nút': 'Show buttons',
   'Thu gọn các nút': 'Hide buttons',
   'Hiện nút nhạc và âm lượng': 'Show music and volume controls',

@@ -231,6 +231,7 @@ jobs:
           --hidden-import pystray._win32
           --collect-submodules qrcode
           --collect-all zeroconf --collect-all pycaw --collect-all comtypes
+          --collect-all winrt
           agent.py
 
       - name: Gom gói cài đặt

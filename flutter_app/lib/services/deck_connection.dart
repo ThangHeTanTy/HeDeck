@@ -160,6 +160,40 @@ class ScreenPacket {
   }
 }
 
+/// Bài đang phát trên máy tính (màn hình chờ). [supported] false: agent
+/// cũ hoặc máy tính không đọc được — chỉ hiện nút điều khiển.
+class NowPlaying {
+  final bool supported;
+  final String title, artist, app;
+  final bool playing;
+
+  /// Âm lượng chung 0..100, null nếu không đọc được.
+  final int? volume;
+  final bool muted;
+
+  const NowPlaying({
+    this.supported = false,
+    this.title = '',
+    this.artist = '',
+    this.app = '',
+    this.playing = false,
+    this.volume,
+    this.muted = false,
+  });
+
+  bool get hasTrack => title.isNotEmpty;
+
+  factory NowPlaying.fromJson(Map<String, dynamic> j) => NowPlaying(
+        supported: j['ok'] == true,
+        title: '${j['title'] ?? ''}',
+        artist: '${j['artist'] ?? ''}',
+        app: '${j['app'] ?? ''}',
+        playing: j['playing'] == true,
+        volume: (j['volume'] as num?)?.round(),
+        muted: j['muted'] == true,
+      );
+}
+
 /// Một màn hình Windows chọn được cho chế độ màn hình phụ.
 class ScreenMonitor {
   final int id;
@@ -250,6 +284,14 @@ class DeckConnection extends ChangeNotifier {
   /// Lần đo hiệu năng mới nhất, khi tab Hiệu năng đang mở.
   PerfSample? perf;
   bool _perfWanted = false;
+
+  /// Bài đang phát (màn hình chờ đang mở mới có). Tách riêng khỏi
+  /// notifyListeners để không dựng lại cả app mỗi lần đổi bài.
+  final nowPlaying = ValueNotifier<NowPlaying?>(null);
+  bool _nowPlayingWanted = false;
+
+  /// Agent từ bản này mới gửi được tên bài đang phát.
+  static const nowPlayingAgentVersion = 11;
 
   /// Gọi mỗi lần có số đo mới, để màn hình Hiệu năng cộng vào biểu đồ.
   void Function(PerfSample sample)? onPerf;
@@ -714,6 +756,13 @@ class DeckConnection extends ChangeNotifier {
 
   /// Bật/tắt đo hiệu năng. Agent chỉ đo khi có người xem, nên rời tab là
   /// phải tắt. Nhớ lại để kết nối lại giữa chừng thì tự xin tiếp.
+  /// Màn hình chờ mở: xin agent gửi bài đang phát mỗi khi đổi.
+  void nowPlayingWatch(bool on) {
+    _nowPlayingWanted = on;
+    if (!on) nowPlaying.value = null;
+    _send({'t': 'now_playing_watch', 'on': on});
+  }
+
   void perfWatch(bool on) {
     _perfWanted = on;
     if (!on) perf = null;
@@ -882,6 +931,7 @@ class DeckConnection extends ChangeNotifier {
         _setState(ConnState.online);
         requestCatalog();
         if (_perfWanted) _send({'t': 'perf_watch', 'on': true});
+        if (_nowPlayingWanted) _send({'t': 'now_playing_watch', 'on': true});
         _announceRelay();
         _readBackup(msg);
         break;
@@ -945,6 +995,10 @@ class DeckConnection extends ChangeNotifier {
           if (statuses[id]?.running == true) _clearPending(id);
         }
         notifyListeners();
+        break;
+
+      case 'now_playing':
+        nowPlaying.value = NowPlaying.fromJson(msg);
         break;
 
       case 'perf':
