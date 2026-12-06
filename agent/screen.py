@@ -21,14 +21,32 @@ Mỗi gói nhị phân gồm 25 byte đầu rồi tới ảnh JPEG (có thể tr
     loại con trỏ                uint8      (xem CURSOR_KINDS)
 Màn hình (vùng cắt) không đổi so với khung trước thì không gửi ảnh, chỉ gửi
 phần đầu — đứng yên gần như không tốn dữ liệu.
+
+Chỉ gửi phần thay đổi (điện thoại xin kèm "tiles"): ảnh chia ô TILE×TILE, chỉ
+các ô khác khung trước được nén và gửi, điện thoại vẽ chồng lên ảnh cũ. Gõ chữ,
+mở menu, nhạc chạy... chỉ tốn vài ô thay vì cả màn hình:
+    "HDS3" + 21 byte như trên (rộng, cao là cỡ ảnh đầy đủ)
+    số mảnh                     uint16
+    mỗi mảnh: x, y, rộng, cao   4 × uint16 (pixel ảnh), độ dài JPEG uint32, JPEG
+
+Con trỏ gửi riêng ("cursor"), 60 lần mỗi giây khi nó di chuyển, để chuột trên
+điện thoại mượt dù hình chưa kịp đổi:
+    "HDC1", x, y (int16, theo nguồn đang xem, -1 nếu ngoài), loại (uint8)
 """
 
-import hashlib
 import io
 import struct
+import zlib
 
 HEADER = struct.Struct(">4sHHHHhhHHHHB")
 MAGIC = b"HDS2"
+MAGIC_TILES = b"HDS3"
+PART = struct.Struct(">HHHHI")
+CURSOR = struct.Struct(">4shhB")
+MAGIC_CURSOR = b"HDC1"
+
+# Cạnh ô so sánh (pixel ảnh gửi đi). Thay đổi quá nửa số ô thì gửi cả ảnh.
+TILE = 128
 
 QUALITY = {
     "low": (640, 45),
@@ -144,16 +162,106 @@ def _crop(sw, sh, zoom, cx, cy, prev):
     return (x0, y0, cw, ch)
 
 
-def capture(level="mid", zoom=1.0, prev_crop=None, last_digest=None,
-            source=None):
+def grab_rect(x, y, w, h):
+    """Chụp đúng một vùng của màn hình ảo Windows (pixel thật).
+
+    Nhanh hơn ImageGrab.grab(bbox, all_screens=True): hàm đó chụp toàn bộ
+    các màn hình gộp lại rồi mới cắt."""
+    from PIL import Image
+    try:
+        import win32con
+        import win32gui
+        import win32ui
+        hdc = win32gui.GetWindowDC(0)
+        src = win32ui.CreateDCFromHandle(hdc)
+        mem = src.CreateCompatibleDC()
+        bmp = win32ui.CreateBitmap()
+        bmp.CreateCompatibleBitmap(src, w, h)
+        mem.SelectObject(bmp)
+        try:
+            mem.BitBlt((0, 0), (w, h), src, (x, y), win32con.SRCCOPY)
+            raw = bmp.GetBitmapBits(True)
+        finally:
+            win32gui.DeleteObject(bmp.GetHandle())
+            mem.DeleteDC()
+            src.DeleteDC()
+            win32gui.ReleaseDC(0, hdc)
+        return Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", 0, 1)
+    except Exception:
+        from PIL import ImageGrab
+        return ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True)
+
+
+def _primary_rect():
+    try:
+        import win32api
+        return (0, 0, win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
+    except Exception:
+        return None
+
+
+def cursor_in(source):
+    """(x, y, loại) của con trỏ tính theo nguồn đang xem (None: màn hình
+    chính). Dùng cho luồng con trỏ 60 lần/giây."""
+    _dpi_aware()
+    cx, cy, kind = _cursor()
+    if source is None:
+        rect = _primary_rect()
+    else:
+        import sources
+        rect = sources.rect_of(*source)
+    if rect:
+        import sources
+        cx, cy, kind = sources.relative_cursor(rect, cx, cy, kind)
+    cx, cy = (v if -32768 <= v <= 32767 else -1 for v in (cx, cy))
+    return cx, cy, kind
+
+
+def cursor_packet(cx, cy, kind):
+    return CURSOR.pack(MAGIC_CURSOR, cx, cy, kind)
+
+
+def _tile_crcs(img):
+    """Dấu vân tay từng ô TILE×TILE của ảnh (đã thu về cỡ gửi đi)."""
+    w, h = img.size
+    out = {}
+    for ty in range(0, h, TILE):
+        for tx in range(0, w, TILE):
+            box = (tx, ty, min(w, tx + TILE), min(h, ty + TILE))
+            out[(tx, ty)] = zlib.crc32(img.crop(box).tobytes())
+    return out
+
+
+def _merge_rows(changed, w, h):
+    """Gộp các ô thay đổi liền nhau trên cùng một hàng thành một mảnh."""
+    rects = []
+    for ty in sorted({y for _, y in changed}):
+        xs = sorted(x for x, y in changed if y == ty)
+        start = prev = xs[0]
+        for x in xs[1:] + [None]:
+            if x is not None and x == prev + TILE:
+                prev = x
+                continue
+            rects.append((start, ty, min(w, prev + TILE) - start,
+                          min(h, ty + TILE) - ty))
+            if x is not None:
+                start = prev = x
+    return rects
+
+
+def capture(level="mid", zoom=1.0, state=None, source=None, tiles=False):
     """Chụp màn hình chính, hoặc nguồn đã chọn cho chế độ màn hình phụ
-    (source, xem sources.parse). Trả về (gói nhị phân, dấu vân tay, vùng cắt).
+    (source, xem sources.parse). Trả về (gói nhị phân, trạng thái mới).
 
-    Vùng cắt giống lần trước và nội dung không đổi (cùng last_digest) thì gói
-    chỉ có phần đầu: toạ độ và loại con trỏ. Toạ độ con trỏ tính theo nguồn.
+    state là trạng thái lần trước cho cùng điện thoại (vân tay, vùng cắt,
+    các ô): nội dung không đổi thì gói chỉ có phần đầu (toạ độ và loại con
+    trỏ); tiles=True thì chỉ gửi các ô đổi. Toạ độ con trỏ tính theo nguồn.
     """
-    from PIL import Image, ImageGrab
+    from PIL import Image
 
+    state = state or {}
+    if state.get("source", source) != source:
+        state = {}
     _dpi_aware()
     max_w, quality = QUALITY.get(level, QUALITY["mid"])
     try:
@@ -162,7 +270,12 @@ def capture(level="mid", zoom=1.0, prev_crop=None, last_digest=None,
         zoom = 1.0
     cx, cy, kind = _cursor()
     if source is None:
-        shot = ImageGrab.grab()
+        rect = _primary_rect()
+        if rect:
+            shot = grab_rect(*rect)
+        else:
+            from PIL import ImageGrab
+            shot = ImageGrab.grab()
     else:
         import sources
         rect = sources.rect_of(*source)
@@ -170,25 +283,49 @@ def capture(level="mid", zoom=1.0, prev_crop=None, last_digest=None,
         cx, cy, kind = sources.relative_cursor(rect, cx, cy, kind)
     sw, sh = shot.size
     cx, cy = (v if -32768 <= v <= 32767 else -1 for v in (cx, cy))
-    crop = _crop(sw, sh, zoom, cx, cy, prev_crop)
+    crop = _crop(sw, sh, zoom, cx, cy, state.get("crop"))
     x0, y0, cw, ch = crop
     if crop != (0, 0, sw, sh):
         shot = shot.crop((x0, y0, x0 + cw, y0 + ch))
 
-    # So bản thu nhỏ cho rẻ: vùng đứng yên thì khỏi nén và gửi lại ảnh.
-    digest = hashlib.blake2b(
-        shot.convert("L").resize((64, 36)).tobytes() + repr(crop).encode(),
-        digest_size=12).digest()
+    # Vân tay của cả vùng (CRC32 trên điểm ảnh gốc: nhanh, và không bỏ sót
+    # thay đổi nhỏ như một chữ vừa gõ). Không đổi thì khỏi nén, khỏi gửi.
+    digest = zlib.crc32(shot.tobytes()) ^ hash(crop)
 
-    def head(fw, fh):
-        return HEADER.pack(MAGIC, fw, fh, sw, sh, cx, cy, x0, y0, cw, ch, kind)
+    def head(magic, fw, fh):
+        return HEADER.pack(magic, fw, fh, sw, sh, cx, cy, x0, y0, cw, ch, kind)
 
-    if digest == last_digest:
-        return head(0, 0), digest, crop
+    if digest == state.get("digest") and crop == state.get("crop"):
+        return head(MAGIC, 0, 0), state
 
     if cw > max_w:
-        shot = shot.resize((max_w, round(ch * max_w / cw)), Image.BILINEAR)
-    buf = io.BytesIO()
-    shot.convert("RGB").save(buf, "JPEG", quality=quality)
+        shot = shot.resize((max_w, round(ch * max_w / cw)), Image.BILINEAR,
+                           reducing_gap=2.0)
+    shot = shot.convert("RGB")
     fw, fh = shot.size
-    return head(fw, fh) + buf.getvalue(), digest, crop
+    new_state = {"digest": digest, "crop": crop, "source": source,
+                 "size": (fw, fh)}
+
+    if tiles:
+        crcs = new_state["tiles"] = _tile_crcs(shot)
+        old = state.get("tiles")
+        if (old and state.get("size") == (fw, fh)
+                and state.get("crop") == crop):
+            changed = [k for k, v in crcs.items() if old.get(k) != v]
+            if not changed:
+                return head(MAGIC, 0, 0), new_state
+            if len(changed) * 2 <= len(crcs):
+                parts = []
+                for x, y, w, h in _merge_rows(changed, fw, fh):
+                    buf = io.BytesIO()
+                    shot.crop((x, y, x + w, y + h)).save(
+                        buf, "JPEG", quality=quality)
+                    data = buf.getvalue()
+                    parts.append(PART.pack(x, y, w, h, len(data)) + data)
+                return (head(MAGIC_TILES, fw, fh)
+                        + struct.pack(">H", len(parts)) + b"".join(parts),
+                        new_state)
+
+    buf = io.BytesIO()
+    shot.save(buf, "JPEG", quality=quality)
+    return head(MAGIC, fw, fh) + buf.getvalue(), new_state

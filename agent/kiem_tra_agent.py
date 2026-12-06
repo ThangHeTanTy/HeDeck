@@ -247,7 +247,14 @@ def main():
           "-RemoteAddress 100.64.0.0/10" in fw_src
           and "-RemoteAddress 100.64.0.0/10" in (HERE / "MO_TAILSCALE.bat").read_text(encoding="utf-8"))
     check("màn hình đứng yên thì không gửi lại ảnh",
-          "if digest == last_digest" in scr_src and "def _crop(" in scr_src)
+          'if digest == state.get("digest")' in scr_src and "def _crop(" in scr_src)
+    import screen
+    T = screen.TILE
+    check("chỉ gửi phần màn hình thay đổi: gộp ô liền nhau, cắt đúng mép ảnh",
+          screen._merge_rows([(0, 0), (T, 0), (3 * T, 0), (0, T)], 3 * T + 50, T + 20)
+          == [(0, 0, 2 * T, T), (3 * T, 0, 50, T), (0, T, T, 20)])
+    check("gói con trỏ riêng 9 byte",
+          len(screen.cursor_packet(-1, 300, 2)) == 9)
 
     # --- Màn hình phụ ------------------------------------------------------
     print("\n[Màn hình phụ]")
@@ -297,7 +304,8 @@ def main():
           "self.vdd_release(delay=20)" in source and 'if kind == "vdd"' in source)
     check("agent nối lệnh nguồn và chạm màn hình phụ",
           'if kind == "sources"' in source and 'if kind == "pointer"' in source
-          and "screen.capture, level, zoom, last[1], last[0], source" in source)
+          and "screen.capture, level, zoom, state, source, tiles" in source
+          and "self._spawn(self.cursor_loop(ws))" in source)
 
     # --- Bảo mật ----------------------------------------------------------
     print("\n[Bảo mật]")

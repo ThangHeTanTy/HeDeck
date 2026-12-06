@@ -65,13 +65,21 @@ chính; muốn đặt bên trái/trên/dưới thì kéo khung của nó trong S
 
 ## Độ mượt
 
-Hình gửi dạng ảnh nén, chỉ gửi khi có thay đổi. Qua Wi-Fi nhà (nên dùng
-5 GHz) khoảng **15–25 khung/giây**: thoải mái cho chat, nhạc, OBS, theo dõi máy,
-đọc tài liệu. **Video và game** trên màn hình phụ sẽ giật — chưa phải mục đích
-của chế độ này.
+- **Con trỏ chuột** đi luồng riêng, 60 lần mỗi giây, mỗi lần vài byte: di
+  chuột trên màn hình phụ mượt kể cả khi hình chưa kịp đổi.
+- **Chỉ gửi phần thay đổi**: màn hình chia ô 128×128, ô nào đổi mới nén và
+  gửi. Gõ chữ, chat, đồng hồ, nhạc chạy chỉ tốn vài KB mỗi lần thay vì cả màn
+  hình (~100–250 KB); đứng yên thì không tốn gì.
+- Hình đổi nhiều (cuộn trang, kéo cửa sổ) thì gửi cả ảnh, khoảng 15–25 khung
+  mỗi giây qua Wi-Fi nhà. **Video và game** trên màn hình phụ vẫn sẽ giật —
+  chưa phải mục đích của chế độ này.
 
-Độ nét chỉnh trong touchpad (nút chất lượng), dùng chung cho màn hình phụ. Mặc
-định: *Nét* ở nhà, *Vừa* khi ở xa qua Tailscale.
+Mẹo cho mượt hơn:
+- Máy tính cắm **dây LAN**, điện thoại dùng **Wi-Fi 5 GHz** và gần router
+  (Wi-Fi 2.4 GHz hay bị nghẽn bởi hàng xóm, lò vi sóng, Bluetooth).
+- Độ nét (nút **HQ** trong touchpad, dùng chung cho màn hình phụ): *Vừa* nhẹ
+  hơn *Nét* khoảng một nửa. Mặc định: *Nét* ở nhà, *Vừa* khi ở xa qua
+  Tailscale.
 
 ## Sự cố
 
