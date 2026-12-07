@@ -38,7 +38,8 @@ nhạc, âm lượng riêng từng ứng dụng, và các ô macro gõ tổ hợ
 | **Dùng từ xa qua Internet** | Ở ngoài vẫn điều khiển được máy ở nhà qua Tailscale (mã hoá, không mở cổng router), xem màn hình máy tính ngay trong touchpad, và bật máy đang tắt nhờ điện thoại deck ở nhà làm trạm. Xem [TU_XA.md](docs/TU_XA.md). |
 | **iPhone, iPad, trình duyệt** | Agent phục vụ sẵn bản web: quét mã QR trên cửa sổ agent là dùng được trên iPhone/iPad, không cần cài, không cần tài khoản Apple. Xem [CAI_DAT.md](docs/CAI_DAT.md#iphone-ipad--bản-web). |
 | **Tiếng Việt / English** | Đổi ngôn ngữ trong bánh răng (hoặc nút 🌐 ở màn hình ghép cặp). Lần đầu tự theo ngôn ngữ của điện thoại. |
-| **Đo hiệu năng** | FPS, 1% low, nhiệt độ và tải CPU/GPU, VRAM, RAM, mạng — như màn hình test máy ở cửa hàng. |
+| **Đo hiệu năng** | FPS, 1% low, nhiệt độ và tải CPU/GPU, VRAM, RAM, mạng — vòng đo, biểu đồ 60 giây, gọn trong một màn hình ngang. |
+| **Màn hình chờ** | Đặt điện thoại nằm ngang thành đồng hồ toàn màn hình (như StandBy của iPhone): số lớn, kim + lịch, chữ đỏ ban đêm, hoặc đồng hồ kèm nhiệt độ máy và **bài đang phát** trên PC. Tự vào khi không chạm lúc đang sạc. |
 | **Ô chế độ** | Một chạm mở và đóng nhiều app: "Chơi game" mở Discord + Liên Minh, tắt Chrome. |
 | **Macro phím tắt** | Một ô gõ `ctrl+shift+p`, hoặc cả chuỗi nhiều bước. |
 | **Âm lượng riêng từng app** | Hạ nhạc nền mà không hạ giọng nói — thứ mà nút âm lượng trên bàn phím không làm được. |

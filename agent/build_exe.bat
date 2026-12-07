@@ -33,6 +33,7 @@ rem --windowed: khong co cua so lenh, agent dung cua so rieng va icon o khay.
     --collect-all zeroconf ^
     --collect-all pycaw ^
     --collect-all comtypes ^
+    --collect-all winrt ^
     agent.py
 if errorlevel 1 (echo [X] Dong goi that bai & pause & exit /b 1)
 

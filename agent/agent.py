@@ -29,6 +29,7 @@ import firewall
 import power
 import remote
 import remote_input
+import now_playing
 import parsec_vdd
 import screen
 import sources
@@ -47,7 +48,7 @@ ALLOW_MACROS = True        # đặt False nếu không muốn điện thoại g�
 # Tăng mỗi khi giao thức với app thay đổi. App so số này để báo người dùng
 # chạy lại agent sau khi cập nhật code — pull code xong mà quên tắt cửa sổ
 # agent cũ thì nó vẫn chạy bản cũ, mọi tính năng mới im lặng không hoạt động.
-AGENT_VERSION = 10
+AGENT_VERSION = 11
 # đặt False nếu không muốn điện thoại điều khiển chuột và gõ phím từ xa
 ALLOW_REMOTE_INPUT = True
 ALLOW_POWER = True         # đặt False nếu không muốn điện thoại tắt/ngủ máy
@@ -116,6 +117,11 @@ class Agent:
         # Điện thoại đang mở tab Hiệu năng. Không ai xem thì không đo, để
         # agent không tốn chút CPU nào của game.
         self._perf_watchers = set()
+        # Điện thoại muốn biết bài đang phát (màn hình chờ): ws -> lần gửi
+        # cuối, để chỉ gửi khi có gì đổi.
+        self._np_watchers = {}
+        self._np_kick = None
+        self._np_pool = None
         self._perf = None
         # Bản mới trên GitHub, None nếu đang là bản mới nhất.
         self.update = None
@@ -615,6 +621,48 @@ class Agent:
                 except Exception:
                     self._perf_watchers.discard(ws)
 
+    async def now_playing_loop(self):
+        """Mỗi giây đọc bài đang phát cho các điện thoại đang xem màn hình
+        chờ; chỉ gửi khi có gì đổi. Bấm nút nhạc thì đọc lại ngay."""
+        import concurrent.futures
+        self._np_kick = asyncio.Event()
+        while True:
+            try:
+                await asyncio.wait_for(self._np_kick.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+            self._np_kick.clear()
+            watchers = [ws for ws in self._np_watchers if ws in self.clients]
+            for ws in list(self._np_watchers):
+                if ws not in self.clients:
+                    self._np_watchers.pop(ws, None)
+            if not watchers:
+                continue
+            if self._np_pool is None:
+                self._np_pool = concurrent.futures.ThreadPoolExecutor(
+                    1, initializer=now_playing.init_thread,
+                    thread_name_prefix="hedeck-nhac")
+            try:
+                info = await self.loop.run_in_executor(
+                    self._np_pool, now_playing.read)
+            except Exception as exc:
+                log("Không đọc được bài đang phát:", exc)
+                continue
+            msg = json.dumps({"t": "now_playing", "ok": info is not None,
+                              **(info or {})})
+            for ws in watchers:
+                if self._np_watchers.get(ws) == msg:
+                    continue
+                try:
+                    await ws.send(msg)
+                    self._np_watchers[ws] = msg
+                except Exception:
+                    self._np_watchers.pop(ws, None)
+
+    def now_playing_soon(self):
+        if self._np_kick is not None:
+            self.loop.call_later(0.35, self._np_kick.set)
+
     async def status_soon(self, delay=0.6):
         """Đóng hay chọn cửa sổ xong thì báo lại ngay, khỏi chờ nhịp 1,5 giây
         — số trên ô phải khớp với cửa sổ thật càng sớm càng tốt."""
@@ -877,6 +925,14 @@ class Agent:
             return {"t": "window", "app_id": app["id"], "hwnd": hwnd,
                     "result": result}
 
+        if kind == "now_playing_watch":
+            if msg.get("on"):
+                self._np_watchers[ws] = None
+                self.now_playing_soon()
+            else:
+                self._np_watchers.pop(ws, None)
+            return None
+
         if kind == "perf_watch":
             if msg.get("on"):
                 self._perf_watchers.add(ws)
@@ -915,6 +971,9 @@ class Agent:
             if action not in win_control.MEDIA_KEYS:
                 return {"t": "error", "msg": f"Phím media lạ: {action}"}
             await self.run_blocking(win_control.press_media, action)
+            # Màn hình chờ đang hiện bài hát: cập nhật ngay (phát/dừng, bài
+            # kế, âm lượng) thay vì đợi nhịp một giây.
+            self.now_playing_soon()
             return {"t": "ok", "action": action}
 
         if kind == "power":
@@ -1279,6 +1338,7 @@ async def main(args, on_ready=None):
 
     agent._spawn(agent.status_loop())
     agent._spawn(agent.perf_loop())
+    agent._spawn(agent.now_playing_loop())
     agent._spawn(agent.watch_console(ip, args.port))
     agent._spawn(agent.update_loop())
     # Dựng danh mục ở nền. Cổng đã mở trước nên điện thoại kết nối được ngay,

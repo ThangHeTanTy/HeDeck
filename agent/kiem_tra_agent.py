@@ -307,6 +307,21 @@ def main():
           and "screen.capture, level, zoom, state, source, tiles" in source
           and "self._spawn(self.cursor_loop(ws))" in source)
 
+    # --- Màn hình chờ: bài đang phát ---------------------------------------
+    print("\n[Bài đang phát]")
+    import now_playing
+    check("đặt tên app phát nhạc dễ đọc",
+          now_playing.app_name("Spotify.exe") == "Spotify"
+          and now_playing.app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic") == "Media Player"
+          and now_playing.app_name("308046B0AF4A39CB") == "Firefox"
+          and now_playing.app_name("") == "")
+    check("agent gửi bài đang phát cho màn hình chờ",
+          'if kind == "now_playing_watch"' in source
+          and "agent._spawn(agent.now_playing_loop())" in source
+          and "self.now_playing_soon()" in source)
+    req = (HERE / "requirements.txt").read_text(encoding="utf-8")
+    check("cài kèm thư viện đọc bài đang phát", "winrt-Windows.Media.Control" in req)
+
     # --- Bảo mật ----------------------------------------------------------
     print("\n[Bảo mật]")
     sec_src = (HERE / "security.py").read_text(encoding="utf-8")

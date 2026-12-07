@@ -41,6 +41,17 @@ flutter:
           weight: 500
         - asset: assets/fonts/Roboto-Bold.ttf
           weight: 700
+    # Chữ số lớn của màn hình chờ và màn hình hiệu năng. Inter Display, SIL
+    # OFL 1.1, rút gọn còn chữ số và Latin cơ bản (~32 KB mỗi nét) — xem
+    # assets/fonts/LICENSE-Inter.txt.
+    - family: HeDeckDisplay
+      fonts:
+        - asset: assets/fonts/InterDisplay-Light.otf
+          weight: 300
+        - asset: assets/fonts/InterDisplay-Bold.otf
+          weight: 700
+        - asset: assets/fonts/InterDisplay-ExtraBold.otf
+          weight: 800
 
 # Sinh icon launcher cho Android: dart run flutter_launcher_icons
 flutter_launcher_icons:

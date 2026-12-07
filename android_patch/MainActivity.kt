@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -74,6 +75,22 @@ class MainActivity : FlutterActivity() {
                         result.error("open", e.message, null)
                     }
                     else -> result.notImplemented()
+                }
+            }
+
+        // Kenh hedeck/power: dien thoai co dang sac khong (man hinh cho chi tu
+        // bat khi dang sac, de khoi het pin).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hedeck/power")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "charging") {
+                    result.success(try {
+                        val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
+                        bm.isCharging
+                    } catch (e: Exception) {
+                        null
+                    })
+                } else {
+                    result.notImplemented()
                 }
             }
 

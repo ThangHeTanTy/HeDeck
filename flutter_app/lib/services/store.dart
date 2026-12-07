@@ -25,6 +25,7 @@ class Store extends ChangeNotifier {
   static const _kTopCollapsed = 'ui.topCollapsed';
   static const _kMediaCollapsed = 'ui.mediaCollapsed';
   static const _kSecondSource = 'ui.secondSource';
+  static const _kStandby = 'ui.standby';
   static const _kLang = 'deck.lang';
   static const _kDark = 'deck.dark';
   static const _kMouseSpeed = 'deck.mouseSpeed';
@@ -93,6 +94,9 @@ class Store extends ChangeNotifier {
   /// tên exe (hwnd đổi mỗi lần mở app nên nhớ theo chương trình).
   String secondSource = '';
 
+  /// Màn hình chờ (đồng hồ khi đặt ngang). Lưu chung một chuỗi JSON.
+  StandbySettings standby = const StandbySettings();
+
   /// Tốc độ con trỏ của touchpad, 0.5..3.
   double mouseSpeed = 1.4;
 
@@ -135,6 +139,7 @@ class Store extends ChangeNotifier {
     topCollapsed = _prefs.getBool(_kTopCollapsed) ?? false;
     mediaCollapsed = _prefs.getBool(_kMediaCollapsed) ?? false;
     secondSource = _prefs.getString(_kSecondSource) ?? '';
+    standby = StandbySettings.decode(_prefs.getString(_kStandby));
     mouseSpeed = _prefs.getDouble(_kMouseSpeed) ?? 1.4;
     wolMacs = _prefs.getStringList(_kWolMacs) ?? [];
     wolBroadcast = _prefs.getString(_kWolBroadcast) ?? '';
@@ -420,6 +425,12 @@ class Store extends ChangeNotifier {
     await _prefs.setBool(_kTopCollapsed, value);
   }
 
+  Future<void> setStandby(StandbySettings value) async {
+    standby = value;
+    notifyListeners();
+    await _prefs.setString(_kStandby, value.encode());
+  }
+
   Future<void> setSecondSource(String value) async {
     secondSource = value;
     await _prefs.setString(_kSecondSource, value);
@@ -493,5 +504,85 @@ class Store extends ChangeNotifier {
     if (pages.length <= 1) return;
     pages.removeAt(index);
     await _persistPages();
+  }
+}
+
+/// Thiết lập màn hình chờ.
+class StandbySettings {
+  /// 0 số lớn, 1 kim + lịch, 2 ban đêm, 3 đồng hồ + máy tính.
+  final int style;
+
+  /// Chỉ số trong bảng màu chữ của màn hình chờ.
+  final int color;
+  final bool h24, seconds, date;
+
+  /// Tự vào màn hình chờ sau bấy nhiêu phút không chạm (0: tắt). Trên
+  /// Android chỉ khi đang sạc.
+  final int autoMinutes;
+
+  /// 22:00–6:00 tự chuyển sang chữ đỏ mờ.
+  final bool night;
+
+  const StandbySettings({
+    this.style = 0,
+    this.color = 0,
+    this.h24 = true,
+    this.seconds = false,
+    this.date = true,
+    this.autoMinutes = 0,
+    this.night = true,
+  });
+
+  static const autoChoices = [0, 2, 5, 15];
+
+  StandbySettings copyWith({
+    int? style,
+    int? color,
+    bool? h24,
+    bool? seconds,
+    bool? date,
+    int? autoMinutes,
+    bool? night,
+  }) =>
+      StandbySettings(
+        style: style ?? this.style,
+        color: color ?? this.color,
+        h24: h24 ?? this.h24,
+        seconds: seconds ?? this.seconds,
+        date: date ?? this.date,
+        autoMinutes: autoMinutes ?? this.autoMinutes,
+        night: night ?? this.night,
+      );
+
+  String encode() => jsonEncode({
+        'style': style,
+        'color': color,
+        'h24': h24,
+        'seconds': seconds,
+        'date': date,
+        'auto': autoMinutes,
+        'night': night,
+      });
+
+  static StandbySettings decode(String? raw) {
+    if (raw == null || raw.isEmpty) return const StandbySettings();
+    try {
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      int i(String k, int d, int max) =>
+          ((j[k] as num?)?.toInt() ?? d).clamp(0, max);
+      bool b(String k, bool d) => j[k] is bool ? j[k] as bool : d;
+      final auto = (j['auto'] as num?)?.toInt() ?? 0;
+      return StandbySettings(
+        style: i('style', 0, 3),
+        color: i('color', 0, 5),
+        h24: b('h24', true),
+        seconds: b('seconds', false),
+        date: b('date', true),
+        autoMinutes: autoChoices.contains(auto) ? auto : 0,
+        night: b('night', true),
+      );
+    } catch (_) {
+      return const StandbySettings();
+    }
   }
 }

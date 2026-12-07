@@ -36,6 +36,7 @@ overlay — no dedicated hardware to buy.
 | **Touchpad and keyboard** | Move the mouse, scroll, drag and type (including Vietnamese) remotely. |
 | **Second screen** | The phone shows one window (Discord, OBS, Spotify…) or a whole display of the PC; touch the picture to control it. Add a virtual display and it becomes a real extended display: drag windows onto it. See [MAN_HINH_PHU.md](docs/MAN_HINH_PHU.md) (Vietnamese). |
 | **Performance overlay** | FPS, 1% low, CPU/GPU temperature and load, VRAM, RAM, network — on the phone, not over your game. |
+| **Standby** | Lay the phone sideways for a full-screen clock (like iPhone StandBy): big digits, analog + calendar, red night mode, or a clock with PC temperatures and the **song playing** on the PC. Starts by itself when idle while charging. |
 | **Scenes** | One tap opens and closes several apps: "Gaming" opens Discord and your game, closes Chrome. |
 | **Keyboard macros** | A tile types `ctrl+shift+p`, or a whole multi-step sequence. |
 | **Per-app volume** | Turn down background music without turning down voices. |
