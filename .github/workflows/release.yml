@@ -170,6 +170,8 @@ jobs:
         # nhà), không service worker (trang http không dùng được).
         run: |
           flutter pub get
+          # Test nhanh (đọc gói khung hình, thiết lập...) trước khi build.
+          flutter test
           extra=()
           if [ "$RELEASE" = "true" ]; then extra=(--dart-define=HEDECK_VERSION="$NAME"); fi
           flutter build web --release --no-web-resources-cdn --pwa-strategy=none "${extra[@]}"

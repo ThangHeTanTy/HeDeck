@@ -890,6 +890,18 @@ const en = <String, String>{
       'DOWNLOAD',
   'TẢI LÊN':
       'UPLOAD',
+  'HeDeck tải bản mới ngay trong app (đóng hộp thoại vẫn tải tiếp). Cài đè lên bản cũ, giữ nguyên ghép cặp và bố cục.':
+      'HeDeck downloads the update inside the app (it keeps going if you close this box). It installs over the current version and keeps your pairing and layout.',
+  'Đóng hộp thoại vẫn tải tiếp, xem tiến trình trên thanh thông báo.':
+      'Closing this box does not stop the download — progress shows in the notification shade.',
+  'Ẩn':
+      'Hide',
+  'Đã tải và kiểm tra xong bản {0}.':
+      'Version {0} is downloaded and verified.',
+  'Kéo thanh thông báo xuống, bấm "HeDeck {0}" rồi chọn "Cài đặt". Hoặc bấm nút bên dưới, chọn HeDeck-{0}.apk. Lần đầu Android có thể hỏi cho phép ứng dụng Tải xuống cài ứng dụng — bật lên rồi quay lại.':
+      'Pull down the notification shade, tap "HeDeck {0}" and choose "Install". Or tap the button below and pick HeDeck-{0}.apk. The first time, Android may ask to allow the Downloads app to install apps — turn it on and come back.',
+  'Mở mục Tải xuống':
+      'Open Downloads',
   'Hiện các nút': 'Show buttons',
   'Thu gọn các nút': 'Hide buttons',
   'Hiện nút nhạc và âm lượng': 'Show music and volume controls',

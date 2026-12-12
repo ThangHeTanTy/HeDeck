@@ -1,6 +1,7 @@
 package __PACKAGE__
 
 import android.Manifest
+import android.app.DownloadManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,6 +16,7 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
@@ -53,10 +55,14 @@ class MainActivity : FlutterActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    // Kenh hedeck/update: mo link tai ban moi trong trinh duyet. App khong tu
-    // tai APK va tu mo trinh cai dat nua: hanh vi do (kem quyen
-    // REQUEST_INSTALL_PACKAGES) khien Google Play Protect chan app la "co hai".
-    // Trinh duyet tai HeDeck.apk, nguoi dung bam vao file de cai.
+    // Kenh hedeck/update: tai ban moi ngay trong app bang DownloadManager cua
+    // Android (chay ngam, co thanh tien trinh tren thanh thong bao), kiem tra
+    // SHA-256, roi nguoi dung bam thong bao "Tai xong" de cai.
+    //
+    // App KHONG tu mo trinh cai dat: viec do can quyen REQUEST_INSTALL_PACKAGES,
+    // ma app co quyen do + tu tai APK thi Google Play Protect chan la "co hai"
+    // (ban 1.3.0). Bam thong bao thi trinh cai dat chay duoi danh nghia ung
+    // dung Tai xuong cua he thong, HeDeck khong can quyen nao.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hedeck/update")
@@ -73,6 +79,90 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     } catch (e: Exception) {
                         result.error("open", e.message, null)
+                    }
+                    "download" -> try {
+                        val url = call.argument<String>("url") ?: ""
+                        val name = (call.argument<String>("name") ?: "HeDeck.apk")
+                            .replace(Regex("[^A-Za-z0-9._-]"), "")
+                        if (!url.startsWith("https://github.com/")) {
+                            throw IllegalArgumentException("link khong hop le")
+                        }
+                        val req = DownloadManager.Request(Uri.parse(url))
+                            .setTitle(call.argument<String>("title") ?: "HeDeck")
+                            .setDescription("Bam vao day khi tai xong de cai dat")
+                            .setMimeType("application/vnd.android.package-archive")
+                            .setNotificationVisibility(
+                                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        // Android 10+: thu muc Tai xuong chung (khong can quyen,
+                        // tim lai duoc trong app Files). Ban cu: thu muc rieng
+                        // cua app (thu muc chung can quyen ghi bo nho).
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            req.setDestinationInExternalPublicDir(
+                                Environment.DIRECTORY_DOWNLOADS, name)
+                        } else {
+                            req.setDestinationInExternalFilesDir(
+                                this, Environment.DIRECTORY_DOWNLOADS, name)
+                        }
+                        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                        result.success(dm.enqueue(req))
+                    } catch (e: Exception) {
+                        result.error("download", e.message, null)
+                    }
+                    "progress" -> try {
+                        val id = (call.argument<Number>("id") ?: -1).toLong()
+                        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                        dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                            if (!c.moveToFirst()) {
+                                result.success(mapOf("status" to "missing"))
+                            } else {
+                                fun col(n: String) = c.getColumnIndex(n)
+                                val st = c.getInt(col(DownloadManager.COLUMN_STATUS))
+                                result.success(mapOf(
+                                    "status" to when (st) {
+                                        DownloadManager.STATUS_SUCCESSFUL -> "done"
+                                        DownloadManager.STATUS_FAILED -> "failed"
+                                        DownloadManager.STATUS_PAUSED -> "paused"
+                                        else -> "running"
+                                    },
+                                    "done" to c.getLong(col(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                                    "total" to c.getLong(col(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
+                                    "reason" to c.getInt(col(DownloadManager.COLUMN_REASON))
+                                ))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        result.error("progress", e.message, null)
+                    }
+                    "verify" -> try {
+                        // Tinh SHA-256 cua file vua tai, so voi ma GitHub ghi.
+                        // Sai thi xoa file, khong de nguoi dung cai nham.
+                        val id = (call.argument<Number>("id") ?: -1).toLong()
+                        val want = (call.argument<String>("sha256") ?: "").lowercase()
+                        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                        val md = MessageDigest.getInstance("SHA-256")
+                        dm.openDownloadedFile(id).use { pfd ->
+                            java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                                val buf = ByteArray(1 shl 16)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    md.update(buf, 0, n)
+                                }
+                            }
+                        }
+                        val got = md.digest().joinToString("") { "%02x".format(it) }
+                        val ok = want.isEmpty() || got == want
+                        if (!ok) dm.remove(id)
+                        result.success(ok)
+                    } catch (e: Exception) {
+                        result.error("verify", e.message, null)
+                    }
+                    "openDownloads" -> try {
+                        startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("openDownloads", e.message, null)
                     }
                     else -> result.notImplemented()
                 }

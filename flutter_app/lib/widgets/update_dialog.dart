@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,15 +7,16 @@ import '../l10n/l10n.dart';
 import '../services/updater.dart';
 import '../theme.dart';
 
-/// Hộp thoại "Kiểm tra cập nhật": hỏi GitHub, hiện ghi chú thay đổi, rồi mở
-/// link tải HeDeck.apk trong trình duyệt. Chỉ chạy khi người dùng bấm.
+/// Hộp thoại "Kiểm tra cập nhật": hỏi GitHub, hiện ghi chú thay đổi, tải
+/// HeDeck.apk ngay trong app (chạy ngầm, có thanh tiến trình), kiểm tra, rồi
+/// chỉ cách cài. Chỉ chạy khi người dùng bấm.
 Future<void> showUpdateDialog(BuildContext context) => showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const _UpdateDialog(),
     );
 
-enum _Step { checking, latest, available, opened, failed }
+enum _Step { checking, latest, available, downloading, ready, opened, failed }
 
 class _UpdateDialog extends StatefulWidget {
   const _UpdateDialog();
@@ -26,6 +29,62 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   _Step _step = _Step.checking;
   Release? _rel;
   String _error = '';
+  int? _downloadId;
+  double _progress = -1;
+  Timer? _poll;
+
+  @override
+  void dispose() {
+    // Đóng hộp thoại không dừng lượt tải: Android tải tiếp, báo trên thanh
+    // thông báo.
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _download() async {
+    setState(() {
+      _step = _Step.downloading;
+      _progress = -1;
+    });
+    try {
+      _downloadId = await Updater.startDownload(_rel!);
+    } on MissingPluginException {
+      // Bản build cũ chưa có bộ tải: dùng trình duyệt như trước.
+      return _open();
+    } catch (_) {
+      return _open();
+    }
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
+  }
+
+  Future<void> _tick() async {
+    final id = _downloadId;
+    if (id == null || !mounted) return;
+    final (status, done, total) = await Updater.progress(id);
+    if (!mounted) return;
+    switch (status) {
+      case 'running' || 'paused':
+        setState(() => _progress = total > 0 ? done / total : -1);
+      case 'done':
+        _poll?.cancel();
+        bool ok;
+        try {
+          ok = await Updater.verify(id, _rel!);
+        } catch (_) {
+          ok = false;
+        }
+        if (!mounted) return;
+        if (ok) {
+          setState(() => _step = _Step.ready);
+        } else {
+          _fail(t('File tải về bị hỏng. Thử tải lại.'));
+        }
+      default:
+        _poll?.cancel();
+        _fail(t('Tải bản mới thất bại. Kiểm tra mạng rồi thử lại.'));
+    }
+  }
 
   @override
   void initState() {
@@ -125,16 +184,69 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             ],
             const SizedBox(height: 10),
             Text(
-                t('Trình duyệt sẽ tải HeDeck.apk. Tải xong, bấm vào file để '
-                    'cài đè bản cũ — giữ nguyên ghép cặp và bố cục.'),
+                t('HeDeck tải bản mới ngay trong app (đóng hộp thoại vẫn tải '
+                    'tiếp). Cài đè lên bản cũ, giữ nguyên ghép cặp và bố cục.'),
                 style: muted),
           ],
         );
         close('Để sau');
         actions.add(FilledButton.icon(
-          onPressed: _open,
+          onPressed: _download,
           icon: const Icon(Icons.download_rounded, size: 18),
           label: Text(t('Tải bản mới')),
+        ));
+      case _Step.downloading:
+        final known = _progress >= 0;
+        body = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+                known
+                    ? t('Đang tải bản {0}… {1}%',
+                        [_rel!.version, (_progress * 100).round()])
+                    : t('Đang tải bản {0}…', [_rel!.version]),
+                style: muted),
+            const SizedBox(height: 10),
+            LinearProgressIndicator(value: known ? _progress : null),
+            const SizedBox(height: 10),
+            Text(
+                t('Đóng hộp thoại vẫn tải tiếp, xem tiến trình trên thanh '
+                    'thông báo.'),
+                style: muted),
+          ],
+        );
+        close('Ẩn');
+      case _Step.ready:
+        body = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.verified_rounded, color: DeckColors.live, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                    t('Đã tải và kiểm tra xong bản {0}.', [_rel!.version]),
+                    style: TextStyle(color: DeckColors.text, fontSize: 14)),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            Text(
+                t(
+                    'Kéo thanh thông báo xuống, bấm "HeDeck {0}" rồi chọn '
+                    '"Cài đặt". Hoặc bấm nút bên dưới, chọn HeDeck-{0}.apk. '
+                    'Lần đầu Android có thể hỏi cho phép ứng dụng Tải xuống '
+                    'cài ứng dụng — bật lên rồi quay lại.',
+                    [_rel!.version]),
+                style: muted),
+          ],
+        );
+        close();
+        actions.add(FilledButton.icon(
+          onPressed: () => Updater.openDownloads(),
+          icon: const Icon(Icons.folder_open_rounded, size: 18),
+          label: Text(t('Mở mục Tải xuống')),
         ));
       case _Step.opened:
         body = Text(
@@ -149,7 +261,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         body = _warning(_error);
         close();
         actions.add(FilledButton(
-          onPressed: _rel == null ? _check : _open,
+          onPressed: _rel == null ? _check : _download,
           child: Text(t('Thử lại')),
         ));
     }

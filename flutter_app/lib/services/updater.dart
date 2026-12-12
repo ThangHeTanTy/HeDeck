@@ -6,9 +6,12 @@ import 'package:flutter/services.dart';
 
 /// Cập nhật app từ GitHub Releases.
 ///
-/// App chỉ hỏi GitHub có bản mới không, rồi mở link tải trong trình duyệt
-/// (kênh `hedeck/update` trong MainActivity.kt, do setup_app.bat sinh ra).
-/// Trình duyệt tải HeDeck.apk; bấm vào file để Android cài đè bản cũ.
+/// App hỏi GitHub có bản mới không, tải APK ngay trong app (DownloadManager
+/// của Android, chạy ngầm), kiểm SHA-256, rồi người dùng bấm thông báo "Tải
+/// xong" để cài. Kênh `hedeck/update` nằm trong MainActivity.kt.
+///
+/// App không tự mở trình cài đặt: việc đó cần quyền cài ứng dụng, mà app vừa
+/// tự tải APK vừa có quyền đó thì Google Play Protect chặn là "có hại".
 class Updater {
   static const repo = 'ThangHeTanTy/HeDeck';
   static const releasesPage = 'https://github.com/$repo/releases';
@@ -70,6 +73,40 @@ class Updater {
   /// ứng dụng) khiến Google Play Protect chặn HeDeck là "ứng dụng có hại".
   static Future<void> openDownload(Release rel) =>
       _channel.invokeMethod('open', {'url': rel.apkUrl});
+
+  /// Tải APK ngay trong app bằng DownloadManager của Android: chạy ngầm, có
+  /// tiến trình trên thanh thông báo, đóng hộp thoại vẫn tải tiếp. Trả về
+  /// mã lượt tải để hỏi tiến trình.
+  static Future<int> startDownload(Release rel) async {
+    final id = await _channel.invokeMethod<int>('download', {
+      'url': rel.apkUrl,
+      'name': 'HeDeck-${rel.version}.apk',
+      'title': 'HeDeck ${rel.version}',
+    });
+    if (id == null) throw StateError('download');
+    return id;
+  }
+
+  /// (trạng thái, đã tải, tổng byte). Trạng thái: running, paused, done,
+  /// failed, missing.
+  static Future<(String, int, int)> progress(int id) async {
+    final m =
+        await _channel.invokeMapMethod<String, dynamic>('progress', {'id': id});
+    return (
+      '${m?['status'] ?? 'missing'}',
+      (m?['done'] as num?)?.toInt() ?? 0,
+      (m?['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// So SHA-256 của file vừa tải với mã GitHub ghi. Sai thì file bị xoá.
+  static Future<bool> verify(int id, Release rel) async =>
+      await _channel
+          .invokeMethod<bool>('verify', {'id': id, 'sha256': rel.apkSha256}) ??
+      false;
+
+  /// Mở danh sách Tải xuống của Android (bấm HeDeck-x.apk để cài).
+  static Future<void> openDownloads() => _channel.invokeMethod('openDownloads');
 }
 
 class Release {

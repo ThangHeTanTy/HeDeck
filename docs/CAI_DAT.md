@@ -105,10 +105,14 @@ touchpad, hay bật máy đang tắt từ xa: xem [TU_XA.md](TU_XA.md).
 Không có gì tự cài sau lưng bạn — cả hai đều hỏi trước.
 
 **App:** bánh răng ⚙ → **Kiểm tra cập nhật**. Có bản mới thì app hiện ghi
-chú thay đổi; bấm **Tải bản mới**, trình duyệt tải `HeDeck.apk` — bấm vào file
-(thanh thông báo hoặc mục Tải xuống) rồi **Cài đặt**, như lần cài đầu. App
-không tự cài APK: Google Play Protect coi việc app tự cài ứng dụng là dấu hiệu
-của ứng dụng có hại.
+chú thay đổi; bấm **Tải bản mới**: app tải ngay bên trong (chạy ngầm, có thanh
+tiến trình; đóng hộp thoại vẫn tải tiếp) và kiểm tra mã SHA-256. Tải xong,
+kéo thanh thông báo xuống, bấm **HeDeck x.y.z** → **Cài đặt** (hoặc nút **Mở
+mục Tải xuống** trong app). Lần đầu Android có thể hỏi cho phép ứng dụng Tải
+xuống cài ứng dụng — bật lên rồi quay lại.
+
+Bước bấm cài cuối cùng là cố ý: app tự mở trình cài đặt thì phải xin quyền
+cài ứng dụng, và Google Play Protect từng chặn HeDeck là "có hại" vì quyền đó.
 
 Cập nhật **giữ nguyên mọi thứ**: các trang, ô và app đã chọn, ngôn ngữ, giao
 diện sáng/tối, tốc độ chuột, tự đổi trang, MAC bật máy và ghép cặp. Android
