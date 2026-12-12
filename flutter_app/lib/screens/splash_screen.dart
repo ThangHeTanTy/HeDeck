@@ -43,6 +43,8 @@ class _SplashScreenState extends State<SplashScreen> {
     // này nên không chạy lại hoạt ảnh.
     final lang = context.select<Store, AppLang>((s) => s.lang);
     final dark = context.select<Store, bool>((s) => s.dark);
+    // Đổi sang máy tính khác: dựng lại deck từ đầu (kết nối máy mới).
+    final pc = context.select<Store, String>((s) => s.profileId);
 
     return Material(
       color: DeckColors.bg,
@@ -55,7 +57,7 @@ class _SplashScreenState extends State<SplashScreen> {
           // Màn hình chính dựng ngay từ đầu, nằm dưới lớp phủ
           KeyedSubtree(
             // Màu cũng đọc lúc dựng widget, nên đổi chủ đề cũng cần khoá mới.
-            key: ValueKey('$lang-$dark'),
+            key: ValueKey('$lang-$dark-$pc'),
             child: paired ? const DeckScreen() : const PairScreen(),
           ),
 

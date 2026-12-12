@@ -189,6 +189,25 @@ class _PairScreenState extends State<PairScreen> {
                     style: TextStyle(
                         color: DeckColors.muted, fontSize: 12, height: 1.5),
                   ),
+                  // Đang ghép thêm máy tính: cho quay lại máy đã có.
+                  for (final pc in context.watch<Store>().otherPcs)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: OutlinedButton.icon(
+                        onPressed: _connecting
+                            ? null
+                            : () async {
+                                final conn = context.read<DeckConnection>();
+                                final store = context.read<Store>();
+                                await conn.stop();
+                                conn.resetForNewPc();
+                                await store.switchPc(pc.id);
+                              },
+                        icon: const Icon(Icons.computer_rounded, size: 18),
+                        label: Text(t('Quay lại {0}',
+                            [pc.name.isEmpty ? t('máy tính') : pc.name])),
+                      ),
+                    ),
                   const SizedBox(height: 20),
                   _discoveryBlock(),
                   const SizedBox(height: 16),

@@ -4,8 +4,33 @@ import 'dart:typed_data';
 import '../l10n/l10n.dart';
 
 /// Một ô có thể là: trống, mở ứng dụng, gõ macro, điều khiển media, chỉnh
-/// âm lượng riêng của một ứng dụng, hoặc một "chế độ" mở/đóng nhiều app.
-enum TileKind { empty, app, macro, media, appVolume, scene }
+/// âm lượng riêng của một ứng dụng, một "chế độ" mở/đóng nhiều app, thư mục
+/// chứa ô con, mở trang web, gõ đoạn văn, lệnh hệ thống (mic, loa, độ sáng),
+/// OBS, hẹn giờ, số liệu máy tính, hoặc lệnh của plugin trên máy tính.
+///
+/// Lưu theo tên nên thêm loại mới ở cuối không làm hỏng bố cục cũ.
+enum TileKind {
+  empty,
+  app,
+  macro,
+  media,
+  appVolume,
+  scene,
+  folder,
+  url,
+  text,
+  system,
+  obs,
+  timer,
+  stat,
+  plugin;
+
+  /// Cần HeDeck trên máy tính từ bản 12 (thư mục và hẹn giờ chạy ngay trên
+  /// điện thoại nên không cần).
+  bool get needsAgent12 =>
+      this == url || this == text || this == system || this == obs ||
+      this == stat || this == plugin;
+}
 
 /// Một bước của ô chế độ: mở hoặc đóng một ứng dụng.
 class SceneStep {
@@ -89,6 +114,16 @@ class DeckTile {
   /// Các bước của ô chế độ, chạy lần lượt từ trên xuống.
   final List<SceneStep> steps;
 
+  /// Thông số riêng của từng loại ô mới: url, text/enter, action (hệ thống,
+  /// OBS, plugin), scene/source/input (OBS), seconds/mode (hẹn giờ), stat...
+  final Map<String, dynamic> params;
+
+  /// 1: ô thường. 2: ô rộng, chiếm cả ô bên phải (cùng hàng).
+  final int span;
+
+  /// Các ô con của ô thư mục (tối đa [DeckPage.maxSlots]).
+  final List<DeckTile> children;
+
   const DeckTile({
     this.kind = TileKind.empty,
     this.appId,
@@ -97,11 +132,33 @@ class DeckTile {
     this.back = const TileFace(),
     this.isToggle = false,
     this.steps = const [],
+    this.params = const {},
+    this.span = 1,
+    this.children = const [],
   });
 
   static const empty = DeckTile();
 
   bool get isEmpty => kind == TileKind.empty;
+
+  bool get isWide => span == 2 && !isEmpty;
+
+  String param(String key, [String fallback = '']) {
+    final v = params[key];
+    return v == null ? fallback : '$v';
+  }
+
+  int intParam(String key, int fallback) =>
+      (params[key] as num?)?.toInt() ?? fallback;
+
+  /// Ô con thứ [i] của thư mục (luôn đủ [DeckPage.maxSlots] chỗ).
+  DeckTile child(int i) => i < children.length ? children[i] : DeckTile.empty;
+
+  DeckTile withChild(int i, DeckTile tile) {
+    final next = List<DeckTile>.generate(DeckPage.maxSlots, child);
+    next[i] = tile;
+    return copyWith(children: next);
+  }
 
   /// Mặt đang hiển thị, tuỳ trạng thái lật.
   TileFace face(bool flipped) => (isToggle && flipped) ? back : front;
@@ -114,6 +171,9 @@ class DeckTile {
     TileFace? back,
     bool? isToggle,
     List<SceneStep>? steps,
+    Map<String, dynamic>? params,
+    int? span,
+    List<DeckTile>? children,
   }) =>
       DeckTile(
         kind: kind ?? this.kind,
@@ -123,6 +183,9 @@ class DeckTile {
         back: back ?? this.back,
         isToggle: isToggle ?? this.isToggle,
         steps: steps ?? this.steps,
+        params: params ?? this.params,
+        span: span ?? this.span,
+        children: children ?? this.children,
       );
 
   Map<String, dynamic> toJson() => {
@@ -133,6 +196,10 @@ class DeckTile {
         'back': back.toJson(),
         'isToggle': isToggle,
         if (steps.isNotEmpty) 'steps': steps.map((s) => s.toJson()).toList(),
+        if (params.isNotEmpty) 'params': params,
+        if (span != 1) 'span': span,
+        if (children.any((c) => !c.isEmpty))
+          'children': children.map((c) => c.toJson()).toList(),
       };
 
   factory DeckTile.fromJson(Map<String, dynamic> j) {
@@ -162,6 +229,14 @@ class DeckTile {
       steps: (j['steps'] as List? ?? const [])
           .map((e) => SceneStep.fromJson(e as Map<String, dynamic>))
           .where((s) => s.appId.isNotEmpty)
+          .toList(),
+      params: (j['params'] as Map?)?.cast<String, dynamic>() ?? const {},
+      span: (j['span'] as num?)?.toInt() == 2 ? 2 : 1,
+      // Thư mục không lồng thư mục: bố cục lạ (sửa tay) cũng không đệ quy mãi.
+      children: (j['children'] as List? ?? const [])
+          .take(DeckPage.maxSlots)
+          .map((e) => DeckTile.fromJson((e as Map).cast<String, dynamic>()))
+          .map((c) => c.kind == TileKind.folder ? DeckTile.empty : c)
           .toList(),
     );
   }
@@ -214,6 +289,15 @@ class DeckPage {
     return _copy(tiles: next);
   }
 
+  /// Đổi chỗ hai ô (kéo-thả).
+  DeckPage swap(int a, int b) {
+    final next = List<DeckTile>.from(tiles);
+    final x = next[a];
+    next[a] = next[b];
+    next[b] = x;
+    return _copy(tiles: next);
+  }
+
   Map<String, dynamic> toJson() => {
         'name': name,
         'tiles': tiles.map((t) => t.toJson()).toList(),
@@ -236,12 +320,17 @@ class DeckPage {
       ];
 
   /// Chỗ trống đầu tiên trong phạm vi bố cục đang dùng, -1 nếu đã đầy.
-  int firstEmptySlot(int capacity) {
-    for (var i = 0; i < capacity && i < maxSlots; i++) {
-      if (tiles[i].isEmpty) return i;
-    }
-    return -1;
+  int firstEmptySlot(int capacity) =>
+      firstOpenSlot(tiles, capacity < maxSlots ? capacity : maxSlots);
+}
+
+/// Chỗ trống đầu tiên mà người dùng nhìn thấy được: bỏ qua chỗ ngay sau một
+/// ô rộng (ô rộng che chỗ đó), kẻo ô mới đặt vào bị giấu mất. -1 nếu hết chỗ.
+int firstOpenSlot(List<DeckTile> tiles, int capacity) {
+  for (var i = 0; i < capacity && i < tiles.length; i++) {
+    if (tiles[i].isEmpty && !(i > 0 && tiles[i - 1].isWide)) return i;
   }
+  return -1;
 }
 
 /// Ứng dụng có trên thiết bị, do agent gửi về.
@@ -370,3 +459,52 @@ Map<String, String> get appVolumeLabels => {
   'down': t('Giảm âm lượng app'),
   'mute': t('Tắt tiếng app'),
 };
+
+/// Vị trí một ô trên lưới: cột, hàng và số cột nó chiếm.
+class GridCell {
+  final int slot, col, row, span;
+  const GridCell(this.slot, this.col, this.row, this.span);
+
+  @override
+  String toString() => 'GridCell($slot @ $col,$row ×$span)';
+}
+
+/// Xếp [capacity] ô theo thứ tự đọc vào lưới [cols] cột. Ô rộng chiếm thêm ô
+/// ngay bên phải nếu còn cùng hàng; ô bị che không hiện (nhưng vẫn giữ trong
+/// bố cục — bỏ ô rộng là hiện lại).
+List<GridCell> deckCells(List<DeckTile> tiles, int capacity, int cols) {
+  final out = <GridCell>[];
+  var covered = -1;
+  for (var slot = 0; slot < capacity; slot++) {
+    if (slot == covered) continue;
+    final tile = slot < tiles.length ? tiles[slot] : DeckTile.empty;
+    final col = slot % cols;
+    final wide = tile.isWide && col < cols - 1 && slot + 1 < capacity;
+    if (wide) covered = slot + 1;
+    out.add(GridCell(slot, col, slot ~/ cols, wide ? 2 : 1));
+  }
+  return out;
+}
+
+/// Tệp bố cục (.hedeck, hoặc chuỗi JSON chép qua lại): {pages, rows}.
+Map<String, dynamic> layoutExport(List<DeckPage> pages, int rows) => {
+      'hedeck_layout': 1,
+      'pages': pages.map((p) => p.toJson()).toList(),
+      'rows': rows,
+    };
+
+/// Đọc tệp bố cục. null nếu không phải bố cục HeDeck hợp lệ.
+(List<DeckPage>, int?)? layoutImport(Object? data) {
+  if (data is! Map) return null;
+  final raw = data['pages'];
+  if (raw is! List || raw.isEmpty || raw.length > 50) return null;
+  try {
+    final pages = [
+      for (final p in raw) DeckPage.fromJson((p as Map).cast<String, dynamic>())
+    ];
+    final r = (data['rows'] as num?)?.toInt();
+    return (pages, r == 2 || r == 3 ? r : null);
+  } catch (_) {
+    return null;
+  }
+}

@@ -102,11 +102,11 @@ class _StandbyScreenState extends State<StandbyScreen> {
     if (on) {
       _prevOnPerf = _conn.onPerf;
       _conn.onPerf = _record;
-      _conn.perfWatch(true);
+      _conn.perfWatch(true, who: 'standby');
       _conn.nowPlayingWatch(true);
     } else {
       _conn.onPerf = _prevOnPerf;
-      _conn.perfWatch(false);
+      _conn.perfWatch(false, who: 'standby');
       _conn.nowPlayingWatch(false);
     }
   }

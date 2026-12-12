@@ -63,6 +63,30 @@ def find_root():
     return None
 
 
+def editor_root():
+    """Thư mục trang sửa bố cục (agent/editor, hoặc trong gói .exe)."""
+    if getattr(sys, "frozen", False):
+        p = Path(getattr(sys, "_MEIPASS", HERE)) / "editor"
+        if p.is_dir():
+            return p.resolve()
+    return (HERE / "editor").resolve()
+
+
+def is_loopback(peer):
+    return peer in ("127.0.0.1", "::1") or peer.startswith("::ffff:127.")
+
+
+def is_editor_origin(origin):
+    """Origin của trang /bo-cuc: http://127.0.0.1:<cổng> hoặc localhost."""
+    parts = urlsplit(origin or "")
+    return (parts.scheme == "http"
+            and parts.hostname in ("127.0.0.1", "localhost", "::1"))
+
+
+def editor_url(port):
+    return f"http://127.0.0.1:{port}/bo-cuc"
+
+
 def _response(status, reason, body, content_type, extra=()):
     headers = Headers([
         ("Content-Type", content_type),
@@ -96,6 +120,16 @@ class WebFiles:
         peer = connection.remote_address[0] if connection.remote_address else ""
         if not security.is_private_ip(peer):
             return _response(403, "Forbidden", b"", "text/plain")
+
+        # Trình sửa bố cục trên máy tính: chỉ mở được từ chính máy này.
+        req_path = urlsplit(request.path).path
+        if req_path == "/bo-cuc" or req_path.startswith("/bo-cuc/"):
+            if not is_loopback(peer):
+                return _response(403, "Forbidden",
+                                 "Trình sửa bố cục chỉ mở trên chính máy "
+                                 "tính chạy HeDeck.".encode(),
+                                 "text/plain; charset=utf-8")
+            return self._editor(req_path)
 
         if self.root is None:
             return _response(200, "OK", NOT_BUILT.encode("utf-8"),
@@ -135,6 +169,18 @@ class WebFiles:
                 206, "Partial Content", body[start:end + 1], self._type(file),
                 extra + [("Content-Range", f"bytes {start}-{end}/{len(body)}")])
         return _response(200, "OK", body, self._type(file), extra)
+
+    def _editor(self, req_path):
+        root = editor_root()
+        name = req_path[len("/bo-cuc"):].lstrip("/") or "index.html"
+        try:
+            file = (root / unquote(name)).resolve()
+            file.relative_to(root)
+        except (ValueError, OSError):
+            return _response(404, "Not Found", b"", "text/plain")
+        if not file.is_file():
+            return _response(404, "Not Found", b"", "text/plain")
+        return _response(200, "OK", file.read_bytes(), self._type(file))
 
     @staticmethod
     def _type(file):

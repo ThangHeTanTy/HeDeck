@@ -964,4 +964,367 @@ const en = <String, String>{
       'The wake station (deck phone) is not at home, so it cannot wake the PC.',
   'Bạn đang ở ngoài mạng nhà. Muốn bật máy từ xa cần một trạm bật máy để ở nhà (xem hướng dẫn Dùng từ xa).':
       'You are away from your home network. Waking the PC remotely needs a wake station that stays at home (see the remote-use guide).',
+  // ---- ô mới, thư mục, bố cục mẫu, xuất/nhập, nhiều máy tính
+  'Đã xoá ô':
+      'Tile deleted',
+  'Bố cục mẫu':
+      'Starter layouts',
+  'Xuất / nhập bố cục':
+      'Export / import layout',
+  'Máy tính khác':
+      'Other PCs',
+  'Máy tính khác ({0})':
+      'Other PCs ({0})',
+  'Đã xoá trang "{0}"':
+      'Deleted page "{0}"',
+  'Đã chuyển sang "{0}"':
+      'Moved to "{0}"',
+  'Trang "{0}" đã đầy':
+      'Page "{0}" is full',
+  'Giữ và kéo ô để đổi chỗ · thả lên chấm để sang trang':
+      'Hold and drag to swap · drop on a dot to move page',
+  'Quay lại {0}':
+      'Back to {0}',
+  'Nhập địa chỉ web, ví dụ youtube.com':
+      'Enter a web address, e.g. youtube.com',
+  'Nhập đoạn văn cần gõ':
+      'Enter the text to type',
+  'Chọn hoặc gõ tên cảnh trong OBS':
+      'Pick or type an OBS scene name',
+  'Chọn hoặc gõ tên nguồn trong OBS':
+      'Pick or type an OBS source name',
+  'Thời gian từ 1 đến 600 phút':
+      'Time must be 1 to 600 minutes',
+  'Chọn một lệnh plugin':
+      'Pick a plugin action',
+  'HeDeck trên máy tính là bản cũ, chưa chạy được loại ô này. Mở HeDeck trên máy tính → Cập nhật.':
+      'HeDeck on the PC is too old for this tile type. Open HeDeck on the PC → Update.',
+  'Lưu xong, chạm vào thư mục rồi bấm ✎ để thêm, sửa, sắp xếp các ô bên trong.':
+      'After saving, tap the folder and press ✎ to add, edit and arrange the tiles inside.',
+  'Thư mục chứa được cả một trang ô con. Lưu xong, chạm để mở rồi bấm ✎ để thêm ô.':
+      'A folder holds a whole page of tiles. After saving, tap it and press ✎ to add tiles.',
+  'Trang web':
+      'Website',
+  'Đoạn văn':
+      'Snippet',
+  'Số liệu':
+      'Stats',
+  'Các bước · {0}':
+      'Steps · {0}',
+  'Các bước':
+      'Steps',
+  'Mỗi dòng một bước: tổ hợp phím, wait:500 (chờ 0,5 giây), text:đoạn chữ':
+      'One step per line: key combo, wait:500 (wait 0.5 s), text:some text',
+  'Thêm bước chờ':
+      'Add a wait',
+  'Thêm bước gõ chữ':
+      'Add typed text',
+  'Đang ghi — gõ trên máy tính, Esc để dừng':
+      'Recording — type on the PC, Esc to stop',
+  'Ghi từ bàn phím máy tính':
+      'Record from the PC keyboard',
+  'Cần kết nối HeDeck bản mới trên máy tính':
+      'Needs a connection to the latest HeDeck on the PC',
+  'Chưa ghi được phím nào':
+      'No keys were recorded',
+  'Ô rộng (2 ô)':
+      'Wide tile (2 slots)',
+  'Chiếm cả ô bên phải — hợp với nhạc, đồng hồ, số liệu':
+      'Takes the slot to its right — great for music, timers, stats',
+  'Địa chỉ web':
+      'Web address',
+  'Mở bằng trình duyệt mặc định trên máy tính':
+      'Opens in the PC\'s default browser',
+  'Đoạn văn cần gõ':
+      'Text to type',
+  'Email, địa chỉ, câu trả lời mẫu…':
+      'Email, address, canned reply…',
+  'Gõ vào ô đang chọn trên máy tính, có dấu tiếng Việt':
+      'Typed into the focused field on the PC, any language',
+  'Bấm Enter sau khi gõ':
+      'Press Enter afterwards',
+  'Mỗi lần bấm chuyển sang thiết bị phát kế tiếp. Kết nối máy tính để chọn đúng loa và tai nghe muốn đổi qua lại.':
+      'Each press switches to the next playback device. Connect to the PC to pick which speakers and headphones to cycle.',
+  'Đổi vòng giữa (bỏ trống = tất cả):':
+      'Cycle between (none ticked = all):',
+  'Tên cảnh':
+      'Scene name',
+  'Tên nguồn âm thanh':
+      'Audio source name',
+  'Tên nguồn':
+      'Source name',
+  'Đang hỏi OBS…':
+      'Asking OBS…',
+  'Đã kết nối OBS · {0} cảnh':
+      'Connected to OBS · {0} scenes',
+  'Chưa kết nối OBS':
+      'OBS not connected',
+  'Thiết lập':
+      'Settings',
+  'Kết nối OBS':
+      'Connect OBS',
+  'Trong OBS: Tools → WebSocket Server Settings → bật Enable WebSocket server. Bấm Show Connect Info để xem mật khẩu.':
+      'In OBS: Tools → WebSocket Server Settings → tick Enable WebSocket server. Click Show Connect Info to see the password.',
+  'Máy chạy OBS':
+      'OBS host',
+  'Mật khẩu':
+      'Password',
+  'Để trống thì xoá mật khẩu đã lưu':
+      'Leave empty to clear the saved password',
+  'Số phút':
+      'Minutes',
+  'Hết giờ làm tự nghỉ 5 phút rồi vào lượt mới':
+      'After each work block, a 5-minute break, then the next round',
+  'Chạm ô: chạy / tạm dừng. Giữ ô lúc đang dừng: đặt lại. Đồng hồ chạy ngay trên điện thoại.':
+      'Tap: start / pause. Hold while paused: reset. The timer runs on the phone.',
+  'Nhiệt độ cần LibreHardwareMonitor, FPS cần RivaTuner chạy trên máy tính (xem màn hình Hiệu năng).':
+      'Temperatures need LibreHardwareMonitor and FPS needs RivaTuner running on the PC (see the Performance screen).',
+  'Kết nối HeDeck bản mới trên máy tính để xem các plugin.':
+      'Connect to the latest HeDeck on the PC to see plugins.',
+  'Không lấy được danh sách plugin: {0}':
+      'Could not load plugins: {0}',
+  'Máy tính chưa có plugin nào. Chép tệp .py vào thư mục .hedeck\\plugins trong thư mục người dùng (xem PLUGIN.md).':
+      'The PC has no plugins yet. Copy a .py file into .hedeck\\plugins in your user folder (see PLUGIN.md).',
+  'Đã nhận bố cục mới sửa trên máy tính':
+      'Received the layout edited on the PC',
+  'Mất kết nối tới máy tính':
+      'Lost connection to the PC',
+  '{0} ô':
+      '{0} tiles',
+  'Streamer':
+      'Streamer',
+  'OBS: phát, ghi, mic, cảnh · Discord · nhạc':
+      'OBS: stream, record, mic · Discord · music',
+  'Game thủ':
+      'Gamer',
+  'FPS, nhiệt độ · Steam, Discord · mic, tai nghe':
+      'FPS, temps · Steam, Discord · mic, headset',
+  'Văn phòng':
+      'Office',
+  'Trình duyệt, Office · Pomodoro · độ sáng, chế độ tối':
+      'Browser, Office · Pomodoro · brightness, dark mode',
+  'Dựng video':
+      'Video editing',
+  'Premiere, DaVinci, CapCut · cắt, hoàn tác, xuất':
+      'Premiere, DaVinci, CapCut · cut, undo, export',
+  'Stream':
+      'Stream',
+  'Mic':
+      'Mic',
+  'Loa / tai nghe':
+      'Speakers / headset',
+  'Game':
+      'Game',
+  'CPU':
+      'CPU',
+  'GPU':
+      'GPU',
+  'Ghi 30 giây cuối':
+      'Record last 30 s',
+  'Thêm':
+      'More',
+  'Tối hơn':
+      'Dimmer',
+  'Sáng hơn':
+      'Brighter',
+  'Sáng / tối':
+      'Light / dark',
+  'Phát / dừng':
+      'Play / pause',
+  'Xuất':
+      'Export',
+  'Giữ và kéo để đổi chỗ':
+      'Hold and drag to swap',
+  'Xong':
+      'Done',
+  'Sửa thư mục':
+      'Edit folder',
+  'Bắt đầu nhanh với bố cục mẫu':
+      'Quick start with a starter layout',
+  'Dựng sẵn một trang theo việc bạn hay làm. App nào máy tính không có thì bỏ qua. Sửa lại thoải mái sau đó.':
+      'Builds a page for what you usually do. Apps the PC doesn\'t have are skipped. Edit freely afterwards.',
+  'Để trống, tự dựng từ đầu':
+      'Start empty, build my own',
+  'Mẫu này chưa có ô nào dùng được trên máy tính này':
+      'This layout has no tiles usable on this PC',
+  'Đã thêm bố cục "{0}"':
+      'Added the "{0}" layout',
+  'Chia sẻ bố cục với bạn bè, hoặc cất một bản để dùng lại.':
+      'Share a layout with friends, or keep a copy for later.',
+  'Lưu vào máy tính':
+      'Save to PC',
+  'Tệp .hedeck trong thư mục Tài liệu\\HeDeck':
+      'A .hedeck file in Documents\\HeDeck',
+  'Mở từ máy tính':
+      'Open from PC',
+  'Chọn một tệp .hedeck đã lưu':
+      'Pick a saved .hedeck file',
+  'Chép bố cục':
+      'Copy layout',
+  'Dán vào tin nhắn để gửi cho người khác':
+      'Paste it into a message to share',
+  'Dán bố cục':
+      'Paste layout',
+  'Dùng bố cục người khác gửi':
+      'Use a layout someone sent you',
+  'Muốn sắp xếp bằng chuột? Trên máy tính, mở cửa sổ HeDeck → bấm "Sửa bố cục". Lưu xong điện thoại nhận ngay.':
+      'Prefer a mouse? On the PC, open the HeDeck window → click "Edit layout". The phone gets it as soon as you save.',
+  'Đây không phải bố cục HeDeck':
+      'This is not a HeDeck layout',
+  'Thay bố cục hiện tại?':
+      'Replace the current layout?',
+  'Bố cục mới có {0} trang. Bố cục đang dùng sẽ bị thay (chép ra trước nếu muốn giữ).':
+      'The new layout has {0} pages. Your current layout will be replaced (copy it first to keep it).',
+  'Thay':
+      'Replace',
+  'Đã nhập bố cục':
+      'Layout imported',
+  'Đã chép bố cục':
+      'Layout copied',
+  'Tên tệp':
+      'File name',
+  'Chưa có tệp .hedeck nào trong Tài liệu\\HeDeck':
+      'No .hedeck files in Documents\\HeDeck yet',
+  'Mở bố cục từ máy tính':
+      'Open a layout from the PC',
+  'Máy tính':
+      'PCs',
+  'Mỗi máy tính có bố cục riêng. Chạm để đổi máy.':
+      'Each PC has its own layout. Tap to switch.',
+  'Đang dùng · {0} trang':
+      'In use · {0} pages',
+  '{0} trang':
+      '{0} pages',
+  'Bỏ máy này':
+      'Remove this PC',
+  'Bỏ {0}?':
+      'Remove {0}?',
+  'Bố cục của máy này trên điện thoại sẽ mất. Muốn dùng lại phải ghép cặp lại.':
+      'This PC\'s layout on the phone will be lost. You\'ll need to pair again to use it.',
+  'Bỏ':
+      'Remove',
+  'Ghép thêm máy tính':
+      'Pair another PC',
+  'Máy đang dùng vẫn được giữ, đổi lại lúc nào cũng được':
+      'The current PC is kept; switch back any time',
+  'Hết giờ làm — nghỉ 5 phút nhé':
+      'Work block done — take 5',
+  'Hết giờ nghỉ — vào lượt mới':
+      'Break over — next round',
+  'Hết giờ!':
+      'Time\'s up!',
+  'Nhiệt độ CPU':
+      'CPU temperature',
+  'Nhiệt độ GPU':
+      'GPU temperature',
+  'Bật / tắt mic':
+      'Mute / unmute mic',
+  'Đổi loa ↔ tai nghe':
+      'Switch speakers ↔ headset',
+  'Tăng độ sáng màn hình':
+      'Brightness up',
+  'Giảm độ sáng màn hình':
+      'Brightness down',
+  'Chủ đề sáng / tối của Windows':
+      'Windows light / dark theme',
+  'Ẩn / hiện nguồn':
+      'Show / hide source',
+  'Tắt tiếng nguồn âm thanh':
+      'Mute an audio source',
+  'Bắt đầu / dừng phát':
+      'Start / stop streaming',
+  'Bắt đầu / dừng ghi':
+      'Start / stop recording',
+  'Mic đang tắt':
+      'Mic muted',
+  'Mic đang bật':
+      'Mic live',
+  'Độ sáng {0}%':
+      'Brightness {0}%',
+  'Đang tối':
+      'Dark',
+  'Đang sáng':
+      'Light',
+  'OBS chưa kết nối':
+      'OBS not connected',
+  'Nghỉ':
+      'Break',
+  'Làm · lượt {0}':
+      'Work · round {0}',
+  'Chạm để chạy lại':
+      'Tap to restart',
+  'Tạm dừng · giữ để đặt lại':
+      'Paused · hold to reset',
+  'Ô này cần HeDeck trên máy tính bản mới — mở HeDeck trên máy tính, bấm Cập nhật':
+      'This tile needs the latest HeDeck on the PC — open HeDeck on the PC and click Update',
+  'Chưa kết nối OBS — mở OBS, bật Tools → WebSocket Server Settings':
+      'OBS not connected — open OBS and enable Tools → WebSocket Server Settings',
+  'Đã tắt mic':
+      'Mic muted',
+  'Đã bật mic':
+      'Mic unmuted',
+  'Đã đổi thiết bị phát':
+      'Playback device switched',
+  'Đã chuyển chủ đề tối':
+      'Switched to dark theme',
+  'Đã chuyển chủ đề sáng':
+      'Switched to light theme',
+  'Thiết bị âm thanh này không còn cắm':
+      'That audio device is no longer plugged in',
+  'OBS trả lời lạ':
+      'OBS sent an unexpected reply',
+  'OBS cần mật khẩu WebSocket — nhập trong ô OBS':
+      'OBS needs its WebSocket password — enter it in the OBS tile',
+  'Sai mật khẩu WebSocket của OBS':
+      'Wrong OBS WebSocket password',
+  'OBS chưa mở, hoặc chưa bật WebSocket Server':
+      'OBS isn\'t open, or its WebSocket Server is off',
+  'OBS đã đóng':
+      'OBS was closed',
+  'OBS không trả lời':
+      'OBS did not answer',
+  'Không thấy nguồn này trong cảnh':
+      'That source isn\'t in this scene',
+  'Tổng thời gian chờ của macro quá 60 giây':
+      'Total macro wait is over 60 seconds',
+  'Macro rỗng':
+      'Empty macro',
+  'Chỉ mở được địa chỉ web (http/https)':
+      'Only web addresses (http/https) can be opened',
+  'Đoạn văn rỗng':
+      'Empty snippet',
+  'Bố cục không hợp lệ':
+      'Invalid layout',
+  'Bố cục quá lớn':
+      'Layout too large',
+  'Tệp bố cục hỏng':
+      'Broken layout file',
+  'Không thấy tệp bố cục này':
+      'Layout file not found',
+  'Đang phát qua {0}':
+      'Now playing through {0}',
+  'Màn hình không cho chỉnh độ sáng từ máy tính':
+      'This monitor doesn\'t allow brightness control from the PC',
+  'Không thấy micro nào trên máy tính':
+      'No microphone found on the PC',
+  'Không có thiết bị phát nào':
+      'No playback devices',
+  'OBS từ chối lệnh':
+      'OBS refused the command',
+  'Mất kết nối OBS':
+      'Lost connection to OBS',
+  'Windows không cho ghi bàn phím':
+      'Windows doesn\'t allow keyboard recording',
+  'Đã lưu ảnh':
+      'Screenshot saved',
+  'Không có plugin này trên máy tính':
+      'This plugin isn\'t on the PC',
+  'Chụp cả màn hình':
+      'Capture full screen',
+  'Plugin không có hành động này':
+      'The plugin has no such action',
+  'Đã lưu thiết lập OBS.':
+      'OBS settings saved.',
+  'Đang ghi macro — gõ trên bàn phím máy tính, bấm Esc để dừng.':
+      'Recording macro — type on the PC keyboard, press Esc to stop.',
 };

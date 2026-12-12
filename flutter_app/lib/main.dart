@@ -11,6 +11,7 @@ import 'screens/splash_screen.dart';
 import 'services/deck_connection.dart';
 import 'services/device_identity.dart';
 import 'services/backup_sync.dart';
+import 'services/live_tiles.dart';
 import 'services/link_restore.dart';
 import 'services/store.dart';
 import 'services/wake_relay.dart';
@@ -282,6 +283,9 @@ class DeckApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: store),
+        // Đồng hồ của các ô hẹn giờ: sống cùng app, mở thư mục hay màn hình
+        // khác vẫn chạy tiếp.
+        ChangeNotifierProvider(create: (_) => TileTimers()),
         ChangeNotifierProvider(
           create: (_) {
             final conn = DeckConnection(identity);

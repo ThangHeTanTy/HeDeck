@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../l10n/l10n.dart';
 import 'deck_connection.dart';
 import 'store.dart';
 
@@ -27,13 +28,25 @@ void attachBackupSync(Store store, DeckConnection conn) {
     timer = Timer(const Duration(seconds: 3), push);
   });
 
-  conn.onAuthed = (backup) async {
-    if (backup != null && !store.hasOwnLayout) {
+  conn.onAuthed = (backup, pcRev) async {
+    if (backup != null && pcRev > store.pcRev) {
+      // Đã sửa bố cục trên máy tính (trang Sửa bố cục) lúc điện thoại không
+      // kết nối: bản trên máy tính mới hơn.
+      await store.applyPcLayout(backup, pcRev);
+      lastSent = jsonEncode(store.backupData());
+    } else if (backup != null && !store.hasOwnLayout) {
       await store.restoreBackup(backup);
       lastSent = jsonEncode(store.backupData());
     } else {
       // Sửa lúc mất kết nối thì giờ mới gửi được.
       push();
+    }
+  };
+
+  conn.onLayoutPush = (data, rev) async {
+    if (await store.applyPcLayout(data, rev)) {
+      lastSent = jsonEncode(store.backupData());
+      conn.toasts.add(t('Đã nhận bố cục mới sửa trên máy tính'));
     }
   };
 }

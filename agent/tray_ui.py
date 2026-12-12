@@ -269,6 +269,8 @@ class AgentWindow:
 
         tools = self.tools = tk.Frame(root, bg=BG, padx=14)
         tools.pack(fill="x")
+        self._button(tools, "Sửa bố cục", self.open_editor,
+                     primary=True).pack(side="left", padx=(0, 8))
         self._button(tools, "Gỡ chặn IP", self.unban).pack(side="left")
         self._button(tools, "Xoá điện thoại đã ghép",
                      self.forget).pack(side="left", padx=8)
@@ -294,6 +296,13 @@ class AgentWindow:
         self.log.pack(fill="both", expand=True, padx=14, pady=(10, 6))
         self.log.configure(state="disabled")
 
+    def open_editor(self):
+        """Mở trang sửa bố cục (chỉ máy này vào được, qua 127.0.0.1)."""
+        if not self.port:
+            messagebox.showinfo("HeDeck", "Agent chưa chạy xong, thử lại sau vài giây.")
+            return
+        webbrowser.open(web_ui.editor_url(self.port))
+
     def _make_tray(self):
         if pystray is None:
             self.hint.configure(text="Bấm X để thu nhỏ. Thiếu thư viện pystray "
@@ -304,6 +313,8 @@ class AgentWindow:
             pystray.MenuItem("Mở HeDeck Agent", lambda: put(("show", None)),
                              default=True),
             pystray.MenuItem("Mã ghép cặp mới", lambda: put(("code", None))),
+            pystray.MenuItem("Sửa bố cục trên máy tính",
+                             lambda: put(("editor", None))),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Thoát HeDeck Agent", lambda: put(("quit", None))),
         )
@@ -423,6 +434,8 @@ class AgentWindow:
                 elif kind == "code":
                     self.new_code()
                     self.show()
+                elif kind == "editor":
+                    self.open_editor()
                 elif kind == "quit":
                     self.quit()
         except queue.Empty:

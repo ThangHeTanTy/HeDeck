@@ -35,6 +35,18 @@ class Store extends ChangeNotifier {
   static const _kWakeKey = 'deck.wakeKey';
   static const _kRelayOn = 'deck.relayOn';
   static const _kScreenLevel = 'deck.screenLevel';
+  static const _kPcRev = 'deck.pcRev';
+  static const _kTemplateAsked = 'ui.templateAsked';
+  static const _kProfiles = 'deck.profiles';
+  static const _kProfileId = 'deck.profileId';
+
+  /// Những khoá thuộc về một máy tính. Đổi máy là cất bộ khoá này của máy
+  /// đang dùng đi và lấy bộ của máy kia ra (xem [switchPc]).
+  static const pcKeys = [
+    _kHost, _kPort, _kFingerprint, _kDeviceId, _kHostName, _kPages, _kRows,
+    _kFlipped, _kWolMacs, _kWolBroadcast, _kRemoteHost, _kRelay, _kWakeKey,
+    _kPcRev, _kSecondSource, _kProfileId,
+  ];
 
   late SharedPreferences _prefs;
 
@@ -100,6 +112,16 @@ class Store extends ChangeNotifier {
   /// Tốc độ con trỏ của touchpad, 0.5..3.
   double mouseSpeed = 1.4;
 
+  /// Lần sửa bố cục trên máy tính (trang /bo-cuc của agent) đã nhận về.
+  int pcRev = 0;
+
+  /// Đã hỏi chọn bố cục mẫu lần đầu chưa.
+  bool templateAsked = false;
+
+  /// Các máy tính khác đã ghép cặp (máy đang dùng không nằm trong đây).
+  List<PcProfile> otherPcs = [];
+  String profileId = '';
+
   /// Số hàng của lưới: 2 (bố cục 4x2, 8 ô) hoặc 3 (4x3, 12 ô).
   int rows = 2;
 
@@ -151,6 +173,14 @@ class Store extends ChangeNotifier {
     wakeKey = _prefs.getString(_kWakeKey) ?? '';
     relayEnabled = _prefs.getBool(_kRelayOn) ?? false;
     screenLevel = _prefs.getString(_kScreenLevel) ?? '';
+    pcRev = _prefs.getInt(_kPcRev) ?? 0;
+    templateAsked = _prefs.getBool(_kTemplateAsked) ?? false;
+    otherPcs = PcProfile.decodeAll(_prefs.getString(_kProfiles));
+    profileId = _prefs.getString(_kProfileId) ?? '';
+    if (profileId.isEmpty) {
+      profileId = _newDeviceId().substring(0, 12);
+      await _prefs.setString(_kProfileId, profileId);
+    }
     deviceId = _prefs.getString(_kDeviceId) ?? _newDeviceId();
     await _prefs.setString(_kDeviceId, deviceId);
 
@@ -315,17 +345,18 @@ class Store extends ChangeNotifier {
         'screenLevel': screenLevel,
       };
 
-  /// Lấy lại bố cục từ bản sao trên máy tính. Bản sao hỏng thì bỏ qua.
-  Future<void> restoreBackup(Map<String, dynamic> b) async {
+  /// Lấy lại bố cục từ bản sao trên máy tính. Bản sao hỏng thì bỏ qua
+  /// (trả về false).
+  Future<bool> restoreBackup(Map<String, dynamic> b) async {
     final List<DeckPage> restored;
     try {
       restored = (b['pages'] as List)
           .map((e) => DeckPage.fromJson((e as Map).cast<String, dynamic>()))
           .toList();
     } catch (_) {
-      return;
+      return false;
     }
-    if (restored.isEmpty) return;
+    if (restored.isEmpty) return false;
     pages = restored;
     final r = (b['rows'] as num?)?.toInt();
     if (r == 2 || r == 3) rows = r!;
@@ -352,6 +383,183 @@ class Store extends ChangeNotifier {
     await _prefs.setDouble(_kMouseSpeed, mouseSpeed);
     await _prefs.setString(_kScreenLevel, screenLevel);
     await _persistPages();
+    return true;
+  }
+
+  /// Nhận bố cục sửa trên máy tính (trang /bo-cuc). [rev] tăng mỗi lần lưu
+  /// bên đó; đã nhận rồi thì thôi.
+  Future<bool> applyPcLayout(Map<String, dynamic> data, int rev) async {
+    if (rev <= pcRev) return false;
+    final ok = await restoreBackup(data);
+    pcRev = rev;
+    await _prefs.setInt(_kPcRev, rev);
+    return ok;
+  }
+
+  Future<void> setTemplateAsked() async {
+    templateAsked = true;
+    await _prefs.setBool(_kTemplateAsked, true);
+  }
+
+  /// Thay cả bố cục (bố cục mẫu, nhập từ tệp). Trạng thái lật cũ bỏ hết.
+  Future<void> replacePages(List<DeckPage> next, {int? rows}) async {
+    if (next.isEmpty) return;
+    pages = List.of(next);
+    if (rows == 2 || rows == 3) {
+      this.rows = rows!;
+      await _prefs.setInt(_kRows, rows);
+    }
+    flippedTiles.clear();
+    await _prefs.setStringList(_kFlipped, const []);
+    await _persistPages();
+  }
+
+  /// Thêm trang vào cuối (bố cục mẫu khi đã có bố cục riêng).
+  Future<void> addPages(List<DeckPage> more) async {
+    pages.addAll(more);
+    await _persistPages();
+  }
+
+  /// Đặt lại một trang ở đúng chỗ cũ (hoàn tác xoá trang).
+  Future<void> insertPage(int index, DeckPage page) async {
+    pages.insert(index.clamp(0, pages.length), page);
+    await _persistPages();
+  }
+
+  /// Kéo-thả: đổi chỗ hai ô trong trang, trạng thái lật đi theo ô.
+  Future<void> swapTiles(int pageIndex, int a, int b) async {
+    if (a == b) return;
+    pages[pageIndex] = pages[pageIndex].swap(a, b);
+    _swapFlip('$pageIndex:$a', '$pageIndex:$b');
+    await _prefs.setStringList(_kFlipped, flippedTiles.toList());
+    await _persistPages();
+  }
+
+  /// Kéo một ô sang trang khác: vào chỗ trống đầu tiên. false nếu trang đó
+  /// đã đầy.
+  Future<bool> moveToPage(int fromPage, int slot, int toPage) async {
+    if (fromPage == toPage) return false;
+    final target = pages[toPage].firstEmptySlot(capacity);
+    if (target < 0) return false;
+    final tile = pages[fromPage].tiles[slot];
+    pages[toPage] = pages[toPage].withTile(target, tile);
+    pages[fromPage] = pages[fromPage].withTile(slot, DeckTile.empty);
+    if (flippedTiles.remove('$fromPage:$slot')) {
+      flippedTiles.add('$toPage:$target');
+    }
+    await _prefs.setStringList(_kFlipped, flippedTiles.toList());
+    await _persistPages();
+    return true;
+  }
+
+  /// Sửa một ô con trong thư mục.
+  Future<void> setChild(int pageIndex, int slot, int child, DeckTile tile) async {
+    final folder = pages[pageIndex].tiles[slot];
+    pages[pageIndex] =
+        pages[pageIndex].withTile(slot, folder.withChild(child, tile));
+    flippedTiles.remove('$pageIndex:$slot/$child');
+    await _prefs.setStringList(_kFlipped, flippedTiles.toList());
+    await _persistPages();
+  }
+
+  /// Đổi chỗ hai ô con trong thư mục.
+  Future<void> swapChildren(int pageIndex, int slot, int a, int b) async {
+    if (a == b) return;
+    final folder = pages[pageIndex].tiles[slot];
+    final x = folder.child(a), y = folder.child(b);
+    pages[pageIndex] = pages[pageIndex]
+        .withTile(slot, folder.withChild(a, y).withChild(b, x));
+    _swapFlip('$pageIndex:$slot/$a', '$pageIndex:$slot/$b');
+    await _prefs.setStringList(_kFlipped, flippedTiles.toList());
+    await _persistPages();
+  }
+
+  void _swapFlip(String a, String b) {
+    final fa = flippedTiles.remove(a), fb = flippedTiles.remove(b);
+    if (fa) flippedTiles.add(b);
+    if (fb) flippedTiles.add(a);
+  }
+
+  bool isFlippedKey(String key) => flippedTiles.contains(key);
+
+  Future<bool> toggleFlipKey(String key) async {
+    final now = !flippedTiles.contains(key);
+    if (now) {
+      flippedTiles.add(key);
+    } else {
+      flippedTiles.remove(key);
+    }
+    await _prefs.setStringList(_kFlipped, flippedTiles.toList());
+    notifyListeners();
+    return now;
+  }
+
+  // ------------------------------------------------------- nhiều máy tính
+
+  /// Cất mọi khoá của máy tính đang dùng thành một hồ sơ.
+  PcProfile _snapshot() => PcProfile(
+        id: profileId,
+        name: hostName.isEmpty ? host : hostName,
+        data: {
+          for (final k in pcKeys)
+            if (_prefs.get(k) != null) k: _prefs.get(k),
+        },
+      );
+
+  Future<void> _writeSnapshot(PcProfile p) async {
+    for (final k in pcKeys) {
+      final v = p.data[k];
+      if (v == null) {
+        await _prefs.remove(k);
+      } else if (v is bool) {
+        await _prefs.setBool(k, v);
+      } else if (v is int) {
+        await _prefs.setInt(k, v);
+      } else if (v is double) {
+        await _prefs.setDouble(k, v);
+      } else if (v is List) {
+        await _prefs.setStringList(k, v.map((e) => '$e').toList());
+      } else {
+        await _prefs.setString(k, '$v');
+      }
+    }
+  }
+
+  Future<void> _saveProfiles() =>
+      _prefs.setString(_kProfiles, PcProfile.encodeAll(otherPcs));
+
+  /// Đổi sang máy tính khác đã ghép cặp. Gọi khi đã ngắt kết nối.
+  Future<void> switchPc(String id) async {
+    final target = otherPcs.where((p) => p.id == id).firstOrNull;
+    if (target == null) return;
+    final current = _snapshot();
+    otherPcs = [
+      for (final p in otherPcs)
+        if (p.id != id) p,
+      if (isPaired) current,
+    ];
+    await _saveProfiles();
+    await _writeSnapshot(target);
+    await load();
+  }
+
+  /// Ghép thêm một máy tính: cất máy đang dùng đi, bắt đầu như mới (màn hình
+  /// ghép cặp hiện ra). Bố cục của máy cũ vẫn còn, đổi lại là thấy.
+  Future<void> addPc() async {
+    if (isPaired) {
+      otherPcs = [...otherPcs.where((p) => p.id != profileId), _snapshot()];
+      await _saveProfiles();
+    }
+    await _writeSnapshot(const PcProfile(id: '', name: '', data: {}));
+    flippedTiles.clear();
+    await load();
+  }
+
+  /// Bỏ một máy khỏi danh sách (máy đang dùng thì xoá bằng "Quên thiết bị").
+  Future<void> removePc(String id) async {
+    otherPcs = otherPcs.where((p) => p.id != id).toList();
+    await _saveProfiles();
+    notifyListeners();
   }
 
   Future<void> _persistPages() async {
@@ -583,6 +791,46 @@ class StandbySettings {
       );
     } catch (_) {
       return const StandbySettings();
+    }
+  }
+}
+
+
+/// Một máy tính đã ghép cặp nhưng không phải máy đang dùng: các khoá cấu
+/// hình của nó (địa chỉ, khoá ghép cặp, bố cục...) cất nguyên trong [data].
+class PcProfile {
+  final String id;
+  final String name;
+  final Map<String, Object?> data;
+
+  const PcProfile({required this.id, required this.name, required this.data});
+
+  int get pageCount {
+    try {
+      return (jsonDecode(data['deck.pages'] as String? ?? '[]') as List).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'data': data};
+
+  static String encodeAll(List<PcProfile> list) =>
+      jsonEncode(list.map((p) => p.toJson()).toList());
+
+  static List<PcProfile> decodeAll(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return [
+        for (final e in jsonDecode(raw) as List)
+          PcProfile(
+            id: '${e['id']}',
+            name: '${e['name'] ?? ''}',
+            data: ((e['data'] as Map?) ?? const {}).cast<String, Object?>(),
+          ),
+      ];
+    } catch (_) {
+      return [];
     }
   }
 }
