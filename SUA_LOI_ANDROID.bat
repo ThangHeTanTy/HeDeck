@@ -40,6 +40,8 @@ if exist .dart_tool rmdir /s /q .dart_tool
 echo [2/5] Sinh lai phan khung Android...
 call flutter create . --platforms=android --project-name hedeck --org com.hedeck
 if errorlevel 1 (echo [X] flutter create that bai & pause & exit /b 1)
+rem flutter create sinh test mau goi MyApp (app khong co) lam hong flutter test.
+if exist test\widget_test.dart del /q test\widget_test.dart
 
 echo [3/5] Va AndroidManifest cho HeDeck...
 powershell -NoProfile -ExecutionPolicy Bypass -File "..\android_patch\patch_manifest.ps1"

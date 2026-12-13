@@ -72,10 +72,12 @@ if ($branch -ne "master") {
 $changed = @(Invoke-Git status --porcelain --untracked-files=no |
     Where-Object { $_ } | ForEach-Object { $_.Substring(3).Trim('"') })
 if ($changed) {
-    # Flutter tu ghi lai hai file nay moi lan chay setup_app.bat, BUILD_APK.bat
-    # hay CHAY_APP.bat, du ban khong sua gi. Ban phat hanh build tren GitHub
+    # Flutter tu ghi lai cac file nay moi lan chay setup_app.bat, BUILD_APK.bat
+    # hay CHAY_APP.bat, du ban khong sua gi (ban Flutter moi con chen them
+    # muc analyzer vao analysis_options.yaml). Ban phat hanh build tren GitHub
     # dung dung ban da commit, nen tra chung ve nhu cu la an toan.
-    $auto = @("flutter_app/.metadata", "flutter_app/pubspec.lock")
+    $auto = @("flutter_app/.metadata", "flutter_app/pubspec.lock",
+              "flutter_app/analysis_options.yaml")
     $others = @($changed | Where-Object { $_ -notin $auto })
     Write-Host ""
     Write-Host "  File da thay doi ma chua commit:" -ForegroundColor Yellow
