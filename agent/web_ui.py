@@ -16,9 +16,6 @@ from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from websockets.datastructures import Headers
-from websockets.http11 import Response
-
 import security
 
 HERE = Path(__file__).resolve().parent
@@ -88,6 +85,11 @@ def editor_url(port):
 
 
 def _response(status, reason, body, content_type, extra=()):
+    # Nạp websockets lúc cần: kiem_tra_agent.py dùng được các hàm kiểm tra
+    # (is_loopback, is_editor_origin) cả khi máy chưa cài thư viện.
+    from websockets.datastructures import Headers
+    from websockets.http11 import Response
+
     headers = Headers([
         ("Content-Type", content_type),
         ("Content-Length", str(len(body))),
