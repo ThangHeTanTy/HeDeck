@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeDeck · Sửa bố cục</title>
+<style>
+:root{--bg:#0F1218;--surface:#1A1D24;--tile:#232733;--tileDim:#1E222C;--line:#2F343F;--text:#E8EAF0;--muted:#8A90A0;--accent:#7F77DD;--live:#5DCAA5;--danger:#E24B4A;--warn:#EF9F27}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0}
+header .sp{flex:1}
+select,input,textarea,button{font:inherit;color:var(--text);background:var(--tile);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+textarea{width:100%;min-height:90px;resize:vertical}
+button{cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.danger{color:var(--danger)}
+button:disabled{opacity:.5;cursor:default}
+main{display:flex;gap:20px;padding:18px 20px;align-items:flex-start}
+#left{flex:1;min-width:0}
+#panel{width:340px;flex:none;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;position:sticky;top:12px}
+#panel h3{margin:0 0 10px;font-size:15px}
+#panel label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+#panel .row{display:flex;gap:8px;align-items:center}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{padding:6px 12px;border-radius:20px;background:var(--surface);border:1px solid var(--line);cursor:pointer;user-select:none}
+.tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tab.drop{outline:2px dashed var(--live)}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.cell{aspect-ratio:1.25;border-radius:14px;background:var(--tile);border:2px solid transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer;position:relative;overflow:hidden;user-select:none;padding:6px;text-align:center}
+.cell.empty{background:var(--tileDim);color:var(--muted)}
+.cell.sel{border-color:var(--accent)}
+.cell.over{border-color:var(--live);border-style:dashed}
+.cell.wide{grid-column:span 2;aspect-ratio:auto}
+.cell.hidden{display:none}
+.cell img{width:46%;max-width:72px;image-rendering:auto}
+.cell .glyph{font-size:34px;line-height:1}
+.cell .cap{font-size:12px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell .kind{position:absolute;top:6px;left:8px;font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.bar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.muted{color:var(--muted)}
+.note{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;color:var(--muted)}
+.sw{display:flex;gap:6px;flex-wrap:wrap}
+.sw i{width:24px;height:24px;border-radius:50%;display:block;cursor:pointer;border:2px solid transparent}
+.sw i.on{border-color:#fff}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none}
+.crumb{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>HeDeck · Sửa bố cục</h1>
+  <span class="muted" id="host"></span>
+  <span class="sp"></span>
+  <label class="muted">Điện thoại</label>
+  <select id="device"></select>
+  <button id="export">Xuất tệp</button>
+  <button id="import">Nhập tệp</button>
+  <input type="file" id="file" accept=".hedeck,.json" hidden>
+  <button class="primary" id="save" disabled>Lưu sang điện thoại</button>
+</header>
+<main>
+  <div id="left">
+    <div id="msg" class="note">Đang kết nối tới HeDeck…</div>
+    <div id="editor" hidden>
+      <div class="tabs" id="tabs"></div>
+      <div class="bar">
+        <button id="addPage">+ Trang</button>
+        <button id="renamePage">Đổi tên trang</button>
+        <button id="delPage" class="danger">Xoá trang</button>
+        <span class="sp"></span>
+        <label class="muted">Bố cục</label>
+        <select id="rows"><option value="2">5 × 2</option><option value="3">5 × 3</option></select>
+      </div>
+      <div class="crumb" id="crumb" hidden><button id="up">← Ra ngoài thư mục</button><b id="crumbName"></b></div>
+      <div class="grid" id="grid"></div>
+      <p class="muted">Kéo ô để đổi chỗ · thả lên tên trang để chuyển sang trang đó · bấm một ô để sửa. Bấm <b>Lưu sang điện thoại</b> khi xong.</p>
+    </div>
+  </div>
+  <div id="panel"><h3>Ô đang chọn</h3><p class="muted">Bấm một ô trên lưới để sửa.</p></div>
+</main>
+<div id="toast"></div>
+<script>
+"use strict";
+const SWATCH = ["#AFA9EC","#85B7EB","#5DCAA5","#97C459","#EF9F27","#F0997B","#ED93B1","#B4B2A9"];
+const KINDS = {
+  app:"Ứng dụng", macro:"Macro", media:"Nhạc", url:"Trang web", text:"Đoạn văn",
+  system:"Hệ thống", obs:"OBS", timer:"Hẹn giờ", stat:"Số liệu", folder:"Thư mục",
+  plugin:"Plugin", appVolume:"Âm lượng app", scene:"Chế độ", empty:"Trống"};
+const GLYPH = {macro:"⌨", media:"♫", url:"🌐", text:"✎", system:"⚙", obs:"◉", timer:"⏱",
+  stat:"🌡", folder:"📁", plugin:"🧩", appVolume:"🔊", scene:"✨", app:"🖥"};
+const MEDIA = {playpause:"Phát / Tạm dừng", next:"Bài kế", prev:"Bài trước", stop:"Dừng",
+  volup:"Tăng âm lượng", voldown:"Giảm âm lượng", mute:"Tắt tiếng"};
+const SYSTEM = {mic:"Tắt/bật mic", audio_out:"Đổi loa ↔ tai nghe", brightness_up:"Tăng độ sáng",
+  brightness_down:"Giảm độ sáng", dark_mode:"Chủ đề sáng/tối"};
+const STATS = {cpuTemp:"Nhiệt độ CPU", gpuTemp:"Nhiệt độ GPU", fps:"FPS", cpuLoad:"Tải CPU",
+  gpuLoad:"Tải GPU", ram:"RAM"};
+const OBS = {scene:"Đổi cảnh", source:"Bật/tắt nguồn", mute:"Tắt tiếng nguồn âm thanh",
+  stream:"Bắt đầu/dừng phát", record:"Bắt đầu/dừng ghi"};
+const MAX = 15;
+
+let ws, apps = {}, plugins = [], devices = [], device = "", data = null;
+let page = 0, path = [], selected = -1, dirty = false;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function toast(t){ const el=$("toast"); el.textContent=t; el.style.display="block"; clearTimeout(toast.h); toast.h=setTimeout(()=>el.style.display="none",2600); }
+const emptyTile = () => ({kind:"empty", front:{label:"",icon:"",accent:0,keys:[],mediaAction:null}, back:{label:"",icon:"",accent:0,keys:[],mediaAction:null}, isToggle:false});
+function normPage(p){ p.tiles = p.tiles || []; while (p.tiles.length < MAX) p.tiles.push(emptyTile()); return p; }
+function setDirty(v){ dirty = v; $("save").disabled = !v; }
+
+// --- kết nối ---------------------------------------------------------------
+function connect(){
+  ws = new WebSocket(`ws://${location.host}/`);
+  ws.onopen = () => ws.send(JSON.stringify({t:"editor_hello"}));
+  ws.onclose = () => { $("msg").hidden=false; $("msg").textContent="Mất kết nối tới HeDeck trên máy tính. Đang thử lại…"; setTimeout(connect, 2000); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.t === "editor_ready") {
+      $("host").textContent = m.host_name ? "· " + m.host_name : "";
+      apps = Object.fromEntries((m.apps||[]).map(a => [a.id, a]));
+      plugins = m.plugins || [];
+      devices = m.devices || [];
+      fillDevices();
+    } else if (m.t === "editor_layout") {
+      if (m.device !== device) return;
+      if (!m.data || !Array.isArray(m.data.pages)) {
+        data = null; $("editor").hidden = true; $("msg").hidden = false;
+        $("msg").textContent = "Điện thoại này chưa sao lưu bố cục lên máy tính. Mở HeDeck trên điện thoại (đã kết nối) một lần rồi tải lại trang này.";
+        return;
+      }
+      data = m.data; data.pages.forEach(normPage); data.rows = data.rows === 3 ? 3 : 2;
+      page = 0; path = []; selected = -1; setDirty(false);
+      $("msg").hidden = true; $("editor").hidden = false; render();
+    } else if (m.t === "editor_saved") {
+      setDirty(false);
+      toast(m.pushed ? "Đã lưu và gửi sang điện thoại." : "Đã lưu. Điện thoại nhận bố cục mới ở lần mở HeDeck sau.");
+    } else if (m.t === "editor_error" || m.t === "error") {
+      toast(m.msg || "Có lỗi");
+    }
+  };
+}
+function fillDevices(){
+  const sel = $("device"); sel.innerHTML = "";
+  if (!devices.length) { $("msg").textContent = "Chưa có điện thoại nào ghép cặp với máy tính này."; return; }
+  devices.forEach(d => { const o=document.createElement("option"); o.value=d.id; o.textContent=d.name+(d.online?" · đang kết nối":""); sel.appendChild(o); });
+  device = devices.find(d => d.has_backup)?.id || devices[0].id; sel.value = device; load();
+}
+function load(){ ws.send(JSON.stringify({t:"editor_get", device})); }
+$("device").onchange = e => { if (dirty && !confirm("Bỏ các thay đổi chưa lưu?")) { e.target.value = device; return; } device = e.target.value; load(); };
+
+// --- lưới ---------------------------------------------------------------------
+function currentTiles(){
+  let tiles = data.pages[page].tiles;
+  for (const i of path) { const f = tiles[i]; f.children = f.children || []; while (f.children.length < MAX) f.children.push(emptyTile()); tiles = f.children; }
+  return tiles;
+}
+function render(){
+  const tabs = $("tabs"); tabs.innerHTML = "";
+  data.pages.forEach((p, i) => {
+    const el = document.createElement("div"); el.className = "tab" + (i === page ? " on" : ""); el.textContent = p.name || ("Trang " + (i+1));
+    el.onclick = () => { page = i; path = []; selected = -1; render(); };
+    el.ondragover = e => { if (i !== page || path.length) { e.preventDefault(); el.classList.add("drop"); } };
+    el.ondragleave = () => el.classList.remove("drop");
+    el.ondrop = e => { el.classList.remove("drop"); moveToPage(+e.dataTransfer.getData("text/plain"), i); };
+    tabs.appendChild(el);
+  });
+  $("rows").value = String(data.rows);
+  $("crumb").hidden = !path.length;
+  if (path.length) { const f = folderTile(); $("crumbName").textContent = "📁 " + (f.front.label || "Thư mục"); }
+  const grid = $("grid"); grid.innerHTML = "";
+  const tiles = currentTiles(), cap = data.rows * 5;
+  for (let i = 0; i < cap; i++) {
+    const t = tiles[i], prev = tiles[i-1];
+    const cell = document.createElement("div");
+    const hidden = i % 5 !== 0 && prev && (prev.span || 1) === 2 && prev.kind !== "empty";
+    const wide = (t.span || 1) === 2 && t.kind !== "empty" && i % 5 !== 4;
+    cell.className = "cell" + (t.kind === "empty" ? " empty" : "") + (i === selected ? " sel" : "") + (wide ? " wide" : "") + (hidden ? " hidden" : "");
+    if (t.kind === "empty") cell.innerHTML = '<span class="glyph">+</span>';
+    else {
+      const app = t.appId ? apps[t.appId] : null;
+      const icon = app && app.icon && !t.front.icon ? `<img src="data:image/png;base64,${app.icon}">` : `<span class="glyph" style="color:${SWATCH[t.front.accent||0]}">${GLYPH[t.kind]||"■"}</span>`;
+      const cap = t.front.label || (app && app.name) || (t.kind === "macro" ? (t.front.keys||[]).join(" › ") : KINDS[t.kind]);
+      cell.innerHTML = `<span class="kind">${esc(KINDS[t.kind]||t.kind)}</span>${icon}<span class="cap">${esc(cap)}</span>`;
+    }
+    cell.draggable = t.kind !== "empty";
+    cell.ondragstart = e => e.dataTransfer.setData("text/plain", String(i));
+    cell.ondragover = e => { e.preventDefault(); cell.classList.add("over"); };
+    cell.ondragleave = () => cell.classList.remove("over");
+    cell.ondrop = e => { e.preventDefault(); cell.classList.remove("over"); swap(+e.dataTransfer.getData("text/plain"), i); };
+    cell.onclick = () => { selected = i; render(); };
+    cell.ondblclick = () => { if (t.kind === "folder") { path.push(i); selected = -1; render(); } };
+    grid.appendChild(cell);
+  }
+  panel();
+}
+function folderTile(){ let tiles = data.pages[page].tiles, f = null; for (const i of path) { f = tiles[i]; tiles = f.children; } return f; }
+function swap(a, b){ if (a === b || isNaN(a)) return; const t = currentTiles(); [t[a], t[b]] = [t[b], t[a]]; selected = b; setDirty(true); render(); }
+function moveToPage(from, to){
+  if (isNaN(from)) return;
+  const src = currentTiles(), dst = data.pages[to].tiles, cap = data.rows * 5;
+  const slot = dst.slice(0, cap).findIndex(x => x.kind === "empty");
+  if (slot < 0) { toast("Trang đó đã đầy."); return; }
+  dst[slot] = src[from]; src[from] = emptyTile(); selected = -1; setDirty(true); render();
+  toast(`Đã chuyển sang "${data.pages[to].name}".`);
+}
+$("up").onclick = () => { path.pop(); selected = -1; render(); };
+$("rows").onchange = e => { data.rows = +e.target.value; setDirty(true); render(); };
+$("addPage").onclick = () => { const name = prompt("Tên trang mới", "Trang " + (data.pages.length + 1)); if (!name) return; data.pages.push(normPage({name, tiles:[]})); page = data.pages.length - 1; path = []; setDirty(true); render(); };
+$("renamePage").onclick = () => { const p = data.pages[page]; const name = prompt("Tên trang", p.name); if (!name) return; p.name = name; setDirty(true); render(); };
+$("delPage").onclick = () => { if (data.pages.length < 2) { toast("Phải còn ít nhất một trang."); return; } if (!confirm(`Xoá trang "${data.pages[page].name}"?`)) return; data.pages.splice(page, 1); page = Math.max(0, page - 1); path = []; setDirty(true); render(); };
+
+// --- sửa một ô ----------------------------------------------------------------
+function field(label, html){ return `<label>${label}</label>${html}`; }
+function options(map, value){ return Object.entries(map).map(([k,v]) => `<option value="${esc(k)}"${k===value?" selected":""}>${esc(v)}</option>`).join(""); }
+function panel(){
+  const p = $("panel");
+  if (selected < 0 || !data) { p.innerHTML = '<h3>Ô đang chọn</h3><p class="muted">Bấm một ô trên lưới để sửa. Bấm đúp vào thư mục để mở.</p>'; return; }
+  const t = currentTiles()[selected]; t.params = t.params || {};
+  const kindOpts = options(Object.fromEntries(Object.entries(KINDS).filter(([k]) => k !== "empty" && (path.length === 0 || k !== "folder"))), t.kind === "empty" ? "" : t.kind);
+  let html = `<h3>Ô số ${selected + 1}</h3>` + field("Loại ô", `<select id="k"><option value="">— chọn —</option>${kindOpts}</select>`);
+  if (t.kind !== "empty") {
+    html += field("Tên hiện dưới ô", `<input id="lbl" value="${esc(t.front.label)}" style="width:100%">`);
+    html += field("Màu", `<div class="sw">${SWATCH.map((c,i)=>`<i data-c="${i}" class="${(t.front.accent||0)===i?"on":""}" style="background:${c}"></i>`).join("")}</div>`);
+    if (t.kind === "app" || t.kind === "appVolume") html += field("Ứng dụng", `<select id="app" style="width:100%">${Object.values(apps).sort((a,b)=>a.name.localeCompare(b.name)).map(a=>`<option value="${esc(a.id)}"${a.id===t.appId?" selected":""}>${esc(a.name)}</option>`).join("")}</select>`);
+    if (t.kind === "macro") html += field("Các bước (mỗi dòng một bước: ctrl+c · wait:500 · text:xin chào)", `<textarea id="keys">${esc((t.front.keys||[]).join("\n"))}</textarea>`);
+    if (t.kind === "media") html += field("Hành động", `<select id="media">${options(MEDIA, t.front.mediaAction || "playpause")}</select>`);
+    if (t.kind === "url") html += field("Địa chỉ web", `<input id="url" value="${esc(t.params.url||"")}" style="width:100%" placeholder="youtube.com">`);
+    if (t.kind === "text") html += field("Đoạn văn", `<textarea id="text">${esc(t.params.text||"")}</textarea>`) + `<label><input type="checkbox" id="enter"${t.params.enter?" checked":""}> Bấm Enter sau khi gõ</label>`;
+    if (t.kind === "system") html += field("Hành động", `<select id="sys">${options(SYSTEM, t.params.action || "mic")}</select>`);
+    if (t.kind === "stat") html += field("Số liệu", `<select id="stat">${options(STATS, t.params.stat || "cpuTemp")}</select>`);
+    if (t.kind === "timer") html += field("Thời gian (phút)", `<input id="mins" type="number" min="1" max="600" value="${Math.round((t.params.seconds||1500)/60)}">`) + `<label><input type="checkbox" id="pomo"${t.params.mode==="pomodoro"?" checked":""}> Pomodoro (làm việc / nghỉ 5 phút xen kẽ)</label>`;
+    if (t.kind === "obs") html += field("Hành động OBS", `<select id="obs">${options(OBS, t.params.action || "scene")}</select>`) + field("Cảnh / nguồn (gõ đúng tên trong OBS)", `<input id="obsScene" placeholder="Tên cảnh" value="${esc(t.params.scene||"")}" style="width:100%"><input id="obsSource" placeholder="Tên nguồn" value="${esc(t.params.source||t.params.input||"")}" style="width:100%;margin-top:6px">`);
+    if (t.kind === "plugin") html += field("Hành động plugin", `<select id="plg" style="width:100%">${plugins.flatMap(pl => pl.actions.map(a => `<option value="${esc(pl.id+"|"+a.id)}"${t.params.plugin===pl.id&&t.params.action===a.id?" selected":""}>${esc(pl.name+" · "+a.label)}</option>`)).join("")}</select>`);
+    if (t.kind === "folder") html += `<p class="muted">Bấm đúp vào ô thư mục trên lưới để mở và sắp xếp các ô bên trong.</p>`;
+    if (selected % 5 !== 4) html += `<label><input type="checkbox" id="wide"${(t.span||1)===2?" checked":""}> Ô rộng 2 ô (che ô bên phải)</label>`;
+    html += `<div class="row" style="margin-top:14px"><button class="danger" id="del">Xoá ô</button></div>`;
+  }
+  p.innerHTML = html;
+  const set = fn => { fn(); setDirty(true); render(); };
+  $("k").onchange = e => set(() => { const k = e.target.value; if (!k) return; const keep = {...t}; Object.assign(t, emptyTile(), {kind:k, front:{...emptyTile().front, label:keep.front.label, accent:keep.front.accent||0}, params:{}}); if (k==="app"||k==="appVolume") t.appId = Object.keys(apps)[0] || null; if (k==="appVolume") t.volumeAction = "mute"; if (k==="media") t.front.mediaAction = "playpause"; if (k==="folder") t.children = []; if (k==="timer") t.params = {seconds:1500, mode:"countdown"}; });
+  if (t.kind === "empty") return;
+  const on = (id, ev, fn) => { const el = $(id); if (el) el[ev] = e => set(() => fn(e.target)); };
+  on("lbl", "oninput", el => { t.front.label = el.value; }); $("lbl").onchange = () => render();
+  $("lbl").oninput = e => { t.front.label = e.target.value; setDirty(true); };
+  document.querySelectorAll(".sw i").forEach(i => i.onclick = () => set(() => { t.front.accent = +i.dataset.c; }));
+  on("app", "onchange", el => { t.appId = el.value; });
+  on("keys", "onchange", el => { t.front.keys = el.value.split("\n").map(s => s.trim()).filter(Boolean); });
+  on("media", "onchange", el => { t.front.mediaAction = el.value; });
+  on("url", "onchange", el => { t.params.url = el.value.trim(); });
+  on("text", "onchange", el => { t.params.text = el.value; });
+  on("enter", "onchange", el => { t.params.enter = el.checked; });
+  on("sys", "onchange", el => { t.params.action = el.value; });
+  on("stat", "onchange", el => { t.params.stat = el.value; });
+  on("mins", "onchange", el => { t.params.seconds = Math.max(1, +el.value || 25) * 60; });
+  on("pomo", "onchange", el => { t.params.mode = el.checked ? "pomodoro" : "countdown"; });
+  on("obs", "onchange", el => { t.params.action = el.value; });
+  on("obsScene", "onchange", el => { t.params.scene = el.value; });
+  on("obsSource", "onchange", el => { t.params.source = el.value; t.params.input = el.value; });
+  on("plg", "onchange", el => { const [pl, a] = el.value.split("|"); t.params.plugin = pl; t.params.action = a; });
+  on("wide", "onchange", el => {
+    t.span = el.checked ? 2 : 1;
+    const right = currentTiles()[selected + 1];
+    if (el.checked && right && right.kind !== "empty") toast("Ô bên phải bị che đi (vẫn còn đó — bỏ ô rộng là hiện lại).");
+  });
+  on("del", "onclick", () => { currentTiles()[selected] = emptyTile(); });
+}
+
+// --- lưu, xuất, nhập --------------------------------------------------------
+$("save").onclick = () => { ws.send(JSON.stringify({t:"editor_save", device, data})); };
+$("export").onclick = () => {
+  if (!data) return;
+  const blob = new Blob([JSON.stringify({hedeck_layout:1, pages:data.pages, rows:data.rows}, null, 1)], {type:"application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = (devices.find(d => d.id === device)?.name || "HeDeck") + ".hedeck"; a.click();
+};
+$("import").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f || !data) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (!Array.isArray(j.pages) || !j.pages.length) throw new Error();
+    if (!confirm(`Thay bố cục hiện tại bằng ${j.pages.length} trang trong tệp?`)) return;
+    data.pages = j.pages.map(normPage); if (j.rows === 2 || j.rows === 3) data.rows = j.rows;
+    page = 0; path = []; selected = -1; setDirty(true); render(); toast("Đã nhập. Bấm Lưu sang điện thoại để áp dụng.");
+  } catch { toast("Tệp không phải bố cục HeDeck."); }
+};
+window.onbeforeunload = () => dirty ? "" : undefined;
+connect();
+</script>
+</body>
+</html>

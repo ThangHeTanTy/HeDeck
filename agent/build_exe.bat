@@ -27,7 +27,10 @@ rem --windowed: khong co cua so lenh, agent dung cua so rieng va icon o khay.
     --icon ..\flutter_app\assets\icon\icon.png ^
     --add-data "..\flutter_app\assets\icon\icon.png;." ^
     %WEBDATA% ^
+    --add-data "editor;editor" ^
+    --add-data "plugins;plugins" ^
     --hidden-import win32timezone ^
+    --hidden-import PIL.ImageGrab ^
     --hidden-import pystray._win32 ^
     --collect-submodules qrcode ^
     --collect-all zeroconf ^

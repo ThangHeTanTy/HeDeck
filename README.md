@@ -40,6 +40,14 @@ nhạc, âm lượng riêng từng ứng dụng, và các ô macro gõ tổ hợ
 | **Tiếng Việt / English** | Đổi ngôn ngữ trong bánh răng (hoặc nút 🌐 ở màn hình ghép cặp). Lần đầu tự theo ngôn ngữ của điện thoại. |
 | **Đo hiệu năng** | FPS, 1% low, nhiệt độ và tải CPU/GPU, VRAM, RAM, mạng — vòng đo, biểu đồ 60 giây, gọn trong một màn hình ngang. |
 | **Màn hình chờ** | Đặt điện thoại nằm ngang thành đồng hồ toàn màn hình (như StandBy của iPhone): số lớn, kim + lịch, chữ đỏ ban đêm, hoặc đồng hồ kèm nhiệt độ máy và **bài đang phát** trên PC. Tự vào khi không chạm lúc đang sạc. |
+| **Ô trạng thái thật** | Mic, đổi loa ↔ tai nghe, độ sáng màn hình, chủ đề sáng/tối của Windows — ô hiện đúng trạng thái đang có trên máy, kể cả khi bạn đổi bằng chuột. |
+| **OBS** | Đổi cảnh, bật/tắt phát và ghi (kèm đồng hồ LIVE trên ô), tắt tiếng nguồn, ẩn/hiện nguồn qua OBS WebSocket v5. |
+| **Thư mục, ô rộng** | Gom cả trang ô vào một ô thư mục. Ô rộng 2×1 cho nhạc (có ảnh bìa), đồng hồ, nhiệt độ CPU/GPU. |
+| **Web, đoạn văn, hẹn giờ** | Ô mở trang web, ô gõ sẵn một đoạn văn (email, câu trả lời mẫu), ô hẹn giờ và Pomodoro chạy ngay trên điện thoại. |
+| **Bố cục mẫu** | Lần đầu chọn Streamer, Game thủ, Văn phòng hoặc Dựng video là có ngay một trang dùng được. |
+| **Sửa bố cục bằng chuột** | Cửa sổ HeDeck → **Sửa bố cục**: kéo thả trên máy tính, lưu là điện thoại nhận ngay. Xuất/nhập tệp `.hedeck` để chia sẻ. |
+| **Plugin** | Tự viết hành động bằng Python (đèn Home Assistant, chụp màn hình…). Xem [PLUGIN.md](docs/PLUGIN.md). |
+| **Nhiều máy tính** | Một điện thoại điều khiển nhiều PC, mỗi máy một bố cục riêng, đổi máy trong menu. |
 | **Ô chế độ** | Một chạm mở và đóng nhiều app: "Chơi game" mở Discord + Liên Minh, tắt Chrome. |
 | **Macro phím tắt** | Một ô gõ `ctrl+shift+p`, hoặc cả chuỗi nhiều bước. |
 | **Âm lượng riêng từng app** | Hạ nhạc nền mà không hạ giọng nói — thứ mà nút âm lượng trên bàn phím không làm được. |
@@ -189,6 +197,18 @@ Chạm dấu cộng → chọn loại ô:
 - **Media** — phát, tạm dừng, bài kế, âm lượng chung
 - **Âm lượng** — chỉnh tiếng của đúng một app, mỗi lần bấm đổi 5%
 - **Chế độ** — danh sách app cần mở hoặc đóng, chạy lần lượt khi bấm
+- **Thư mục** — chứa cả một trang ô con, chạm để mở
+- **Trang web** — mở địa chỉ bằng trình duyệt mặc định
+- **Đoạn văn** — gõ sẵn một đoạn chữ có dấu vào ô đang chọn
+- **Hệ thống** — mic, đổi loa/tai nghe, độ sáng, chủ đề sáng/tối
+- **OBS** — cảnh, phát, ghi, tắt tiếng nguồn, ẩn/hiện nguồn
+- **Hẹn giờ** — đếm ngược hoặc Pomodoro; chạm chạy/dừng, giữ để đặt lại
+- **Số liệu** — nhiệt độ, tải CPU/GPU, FPS hiện thẳng trên ô
+- **Plugin** — hành động từ plugin Python trên máy tính ([PLUGIN.md](docs/PLUGIN.md))
+
+Macro giờ mỗi dòng một bước: tổ hợp phím, `wait:500` (chờ 0,5 giây) hoặc
+`text:xin chào`. Bấm **Ghi từ bàn phím máy tính** để gõ trên PC rồi Esc là có
+macro.
 
 App quét không ra thì mở nó trên PC, rồi trong màn hình sửa ô chọn
 **Chọn từ cửa sổ đang mở trên PC**. App được thêm vào danh sách và giữ lại cả
@@ -205,6 +225,10 @@ Vào bánh răng để đổi giữa **5×2** (10 ô, ô lớn) và **5×3** (15
 Đổi qua lại không mất dữ liệu — mỗi trang luôn giữ đủ 15 chỗ. Cả hai bố cục
 đều lấp kín màn hình: ô giãn thành hình chữ nhật theo chỗ trống, không bị ép
 vuông rồi dồn vào giữa.
+
+Bấm ✎ để sửa: **giữ và kéo** một ô để đổi chỗ, thả lên chấm trang để chuyển
+sang trang khác. Lỡ xoá ô hay xoá trang thì bấm **Hoàn tác** ngay trên thông báo.
+Thích dùng chuột thì mở cửa sổ HeDeck trên máy tính → **Sửa bố cục**.
 
 ### Giao diện sáng / tối
 

@@ -171,6 +171,9 @@ class NowPlaying {
   final int? volume;
   final bool muted;
 
+  /// Ảnh bìa (JPEG nhỏ) nếu app phát nhạc có, để hiện trên ô nhạc.
+  final Uint8List? art;
+
   const NowPlaying({
     this.supported = false,
     this.title = '',
@@ -179,19 +182,132 @@ class NowPlaying {
     this.playing = false,
     this.volume,
     this.muted = false,
+    this.art,
   });
 
   bool get hasTrack => title.isNotEmpty;
 
-  factory NowPlaying.fromJson(Map<String, dynamic> j) => NowPlaying(
-        supported: j['ok'] == true,
-        title: '${j['title'] ?? ''}',
-        artist: '${j['artist'] ?? ''}',
-        app: '${j['app'] ?? ''}',
-        playing: j['playing'] == true,
-        volume: (j['volume'] as num?)?.round(),
-        muted: j['muted'] == true,
+  /// [previous]: bản trước, để khỏi giải mã lại ảnh bìa khi không đổi.
+  factory NowPlaying.fromJson(Map<String, dynamic> j,
+      [NowPlaying? previous, String? previousArt]) {
+    final raw = j['art'];
+    Uint8List? art;
+    if (raw is String && raw.isNotEmpty) {
+      if (raw == previousArt && previous?.art != null) {
+        art = previous!.art;
+      } else {
+        try {
+          art = base64Decode(raw);
+        } catch (_) {}
+      }
+    }
+    return NowPlaying(
+      supported: j['ok'] == true,
+      title: '${j['title'] ?? ''}',
+      artist: '${j['artist'] ?? ''}',
+      app: '${j['app'] ?? ''}',
+      playing: j['playing'] == true,
+      volume: (j['volume'] as num?)?.round(),
+      muted: j['muted'] == true,
+      art: art,
+    );
+  }
+}
+
+/// Trạng thái Windows cho các ô hệ thống: mic, loa/tai nghe, độ sáng, chủ đề.
+class SystemState {
+  final bool? micMuted;
+  final bool? dark;
+  final int? brightness;
+
+  /// (id, tên, đang là loa mặc định).
+  final List<(String, String, bool)> outputs;
+
+  const SystemState({this.micMuted, this.dark, this.brightness,
+      this.outputs = const []});
+
+  String get currentOutput =>
+      outputs.where((o) => o.$3).map((o) => o.$2).firstOrNull ?? '';
+
+  factory SystemState.fromJson(Map<String, dynamic> j) => SystemState(
+        micMuted: j['mic_muted'] as bool?,
+        dark: j['dark'] as bool?,
+        brightness: (j['brightness'] as num?)?.round(),
+        outputs: [
+          for (final o in (j['outputs'] as List? ?? const []))
+            if (o is Map)
+              ('${o['id']}', '${o['name'] ?? ''}', o['default'] == true),
+        ],
       );
+}
+
+/// Trạng thái OBS do agent đọc qua obs-websocket.
+class ObsState {
+  final bool connected;
+  final List<String> scenes;
+  final String scene;
+  final bool streaming, recording;
+  final int streamTime, recordTime;
+
+  /// Tên nguồn âm thanh → đang tắt tiếng.
+  final Map<String, bool> inputs;
+
+  /// "cảnh|nguồn" → đang hiện.
+  final Map<String, bool> items;
+  final String error;
+  final String host;
+  final int port;
+  final bool hasPassword;
+
+  const ObsState({
+    this.connected = false,
+    this.scenes = const [],
+    this.scene = '',
+    this.streaming = false,
+    this.recording = false,
+    this.streamTime = 0,
+    this.recordTime = 0,
+    this.inputs = const {},
+    this.items = const {},
+    this.error = '',
+    this.host = '127.0.0.1',
+    this.port = 4455,
+    this.hasPassword = false,
+  });
+
+  factory ObsState.fromJson(Map<String, dynamic> j) => ObsState(
+        connected: j['connected'] == true,
+        scenes: (j['scenes'] as List? ?? const []).map((e) => '$e').toList(),
+        scene: '${j['scene'] ?? ''}',
+        streaming: j['streaming'] == true,
+        recording: j['recording'] == true,
+        streamTime: (j['stream_time'] as num?)?.toInt() ?? 0,
+        recordTime: (j['record_time'] as num?)?.toInt() ?? 0,
+        inputs: ((j['inputs'] as Map?) ?? const {})
+            .map((k, v) => MapEntry('$k', v == true)),
+        items: ((j['items'] as Map?) ?? const {})
+            .map((k, v) => MapEntry('$k', v == true)),
+        error: '${j['error'] ?? ''}',
+        host: '${j['host'] ?? '127.0.0.1'}',
+        port: (j['port'] as num?)?.toInt() ?? 4455,
+        hasPassword: j['has_password'] == true,
+      );
+}
+
+/// Một lệnh của plugin Python trên máy tính.
+class PluginAction {
+  final String plugin, pluginName, id, label, icon;
+  final bool hasState;
+
+  const PluginAction(this.plugin, this.pluginName, this.id, this.label,
+      this.icon, this.hasState);
+}
+
+/// Một tệp bố cục trong thư mục Tài liệu\HeDeck của máy tính.
+class LayoutFile {
+  final String name, file;
+  final int time;
+  const LayoutFile(this.name, this.file, this.time);
 }
 
 /// Một màn hình Windows chọn được cho chế độ màn hình phụ.
@@ -293,6 +409,36 @@ class DeckConnection extends ChangeNotifier {
   /// Agent từ bản này mới gửi được tên bài đang phát.
   static const nowPlayingAgentVersion = 11;
 
+  /// Agent từ bản này mới có các ô mới: hệ thống, OBS, web, đoạn văn, số
+  /// liệu, plugin; ghi macro; lưu bố cục vào máy tính.
+  static const tilesAgentVersion = 12;
+
+  bool get hasNewTiles => agentVersion >= tilesAgentVersion;
+
+  String? _lastArt;
+
+  /// Ai đang cần agent gửi gì: tên lệnh theo dõi → những nơi đang cần. Hết
+  /// nơi cần thì mới báo agent thôi gửi (màn hình chờ và ô số liệu cùng
+  /// cần số đo hiệu năng chẳng hạn).
+  final Map<String, Set<String>> _watchers = {};
+
+  /// Trạng thái cho ô hệ thống / ô OBS. Tách khỏi notifyListeners.
+  final system = ValueNotifier<SystemState?>(null);
+  final obs = ValueNotifier<ObsState?>(null);
+
+  /// Trạng thái từng lệnh plugin ("plugin|lệnh" → chữ hiện trên ô).
+  final pluginStates = ValueNotifier<Map<String, String>>(const {});
+
+  /// Câu ngắn agent gửi để báo kết quả (đổi loa, lưu bố cục...) và lỗi
+  /// không làm mất kết nối. Màn hình đang mở hiện thành snackbar.
+  final toasts = StreamController<String>.broadcast();
+
+  /// Bố cục vừa sửa trên máy tính (trang /bo-cuc), gửi sang ngay.
+  void Function(Map<String, dynamic> data, int rev)? onLayoutPush;
+
+  /// Chờ trả lời theo loại tin nhắn: 'macro_recorded', 'layout_list'...
+  final Map<String, Completer<Map<String, dynamic>>> _asks = {};
+
   /// Gọi mỗi lần có số đo mới, để màn hình Hiệu năng cộng vào biểu đồ.
   void Function(PerfSample sample)? onPerf;
 
@@ -344,7 +490,7 @@ class DeckConnection extends ChangeNotifier {
 
   /// Gọi mỗi lần vào được agent, kèm bản sao lưu bố cục agent đang giữ cho
   /// máy này (null nếu chưa có).
-  void Function(Map<String, dynamic>? backup)? onAuthed;
+  void Function(Map<String, dynamic>? backup, int pcRev)? onAuthed;
 
   /// Khung hình màn hình máy tính mới nhất. Tách khỏi notifyListeners để
   /// mỗi khung hình chỉ vẽ lại ảnh, không dựng lại cả app.
@@ -501,6 +647,26 @@ class DeckConnection extends ChangeNotifier {
     // chuyện thường, không việc gì bắt người dùng chờ cả phút.
     _retry?.cancel();
     await _rediscoverThenConnect();
+  }
+
+  /// Đổi sang máy tính khác: bỏ mọi thứ của máy cũ (danh sách app, trạng
+  /// thái, OBS...). Gọi sau [stop].
+  void resetForNewPc() {
+    catalog = [];
+    catalogById = {};
+    statuses = {};
+    hostName = '';
+    agentVersion = 0;
+    remoteHost = '';
+    perf = null;
+    wol = null;
+    system.value = null;
+    obs.value = null;
+    pluginStates.value = const {};
+    nowPlaying.value = null;
+    lastError = null;
+    state = ConnState.offline;
+    notifyListeners();
   }
 
   Future<void> stop() async {
@@ -672,7 +838,8 @@ class DeckConnection extends ChangeNotifier {
 
   void _readBackup(Map<String, dynamic> msg) {
     final b = msg['backup'];
-    onAuthed?.call(b is Map ? b.cast<String, dynamic>() : null);
+    onAuthed?.call(b is Map ? b.cast<String, dynamic>() : null,
+        (msg['pc_rev'] as num?)?.toInt() ?? 0);
   }
 
   /// Gửi bản sao lưu bố cục lên agent.
@@ -757,16 +924,117 @@ class DeckConnection extends ChangeNotifier {
   /// Bật/tắt đo hiệu năng. Agent chỉ đo khi có người xem, nên rời tab là
   /// phải tắt. Nhớ lại để kết nối lại giữa chừng thì tự xin tiếp.
   /// Màn hình chờ mở: xin agent gửi bài đang phát mỗi khi đổi.
-  void nowPlayingWatch(bool on) {
-    _nowPlayingWanted = on;
-    if (!on) nowPlaying.value = null;
-    _send({'t': 'now_playing_watch', 'on': on});
+  void nowPlayingWatch(bool on, {String who = 'standby'}) {
+    _nowPlayingWanted = watch('now_playing_watch', who, on);
+    if (!_nowPlayingWanted) nowPlaying.value = null;
   }
 
-  void perfWatch(bool on) {
-    _perfWanted = on;
-    if (!on) perf = null;
-    _send({'t': 'perf_watch', 'on': on});
+  void perfWatch(bool on, {String who = 'perf'}) {
+    _perfWanted = watch('perf_watch', who, on);
+    if (!_perfWanted) perf = null;
+  }
+
+  /// Bật/tắt một luồng theo dõi cho [who]. Chỉ báo agent khi cả nhóm đổi
+  /// từ không ai cần sang có người cần hoặc ngược lại. Trả về còn ai cần.
+  bool watch(String command, String who, bool on) {
+    final set = _watchers.putIfAbsent(command, () => <String>{});
+    final before = set.isNotEmpty;
+    on ? set.add(who) : set.remove(who);
+    final after = set.isNotEmpty;
+    if (before != after) _send({'t': command, 'on': after});
+    if (!after) {
+      if (command == 'system_watch') system.value = null;
+      if (command == 'obs_watch') obs.value = null;
+    }
+    return after;
+  }
+
+  bool watching(String command) => _watchers[command]?.isNotEmpty ?? false;
+
+  // ------------------------------------------------------------ ô mới
+
+  void openUrl(String url) => _send({'t': 'open_url', 'url': url});
+
+  void typeSnippet(String text, {bool enter = false}) =>
+      _send({'t': 'text', 'text': text, 'enter': enter});
+
+  void systemAction(String action, [Map<String, dynamic>? params]) =>
+      _send({'t': 'system', 'action': action, 'params': params ?? const {}});
+
+  void obsAction(String action, Map<String, dynamic> params) =>
+      _send({'t': 'obs', 'action': action, 'params': params});
+
+  void obsConfig(String host, int port, String password) => _send(
+      {'t': 'obs_config', 'host': host, 'port': port, 'password': password});
+
+  void pluginRun(String plugin, String action, [Map<String, dynamic>? args]) =>
+      _send({
+        't': 'plugin_run',
+        'plugin': plugin,
+        'action': action,
+        'args': args ?? const {}
+      });
+
+  /// Hỏi trạng thái các lệnh plugin đang có ô (trả lời cập nhật
+  /// [pluginStates]).
+  void pluginStateQuery(List<(String, String)> items) {
+    if (items.isEmpty) return;
+    _send({
+      't': 'plugin_state',
+      'items': [
+        for (final (p, a) in items) {'plugin': p, 'action': a}
+      ],
+    });
+  }
+
+  Future<Map<String, dynamic>> _ask(
+      String reply, Map<String, dynamic> msg, Duration timeout) {
+    _asks.remove(reply)?.completeError(StateError(t('Đã thay bằng yêu cầu mới')));
+    final req = _asks[reply] = Completer<Map<String, dynamic>>();
+    _send(msg);
+    return req.future.timeout(timeout, onTimeout: () {
+      _asks.remove(reply);
+      throw StateError(t('Thiết bị không trả lời'));
+    });
+  }
+
+  /// Danh sách lệnh plugin trên máy tính.
+  Future<List<PluginAction>> plugins() async {
+    final r = await _ask('plugins', {'t': 'plugins'}, const Duration(seconds: 10));
+    return [
+      for (final p in (r['plugins'] as List? ?? const []))
+        for (final a in ((p as Map)['actions'] as List? ?? const []))
+          PluginAction('${p['id']}', '${p['name'] ?? p['id']}',
+              '${(a as Map)['id']}', '${a['label'] ?? a['id']}',
+              '${a['icon'] ?? ''}', a['has_state'] == true),
+    ];
+  }
+
+  /// Ghi phím gõ trên bàn phím máy tính thành các bước macro (Esc để dừng).
+  Future<List<String>> recordMacro({int seconds = 15}) async {
+    final r = await _ask('macro_recorded',
+        {'t': 'macro_record', 'seconds': seconds},
+        Duration(seconds: seconds + 10));
+    return (r['steps'] as List? ?? const []).map((e) => '$e').toList();
+  }
+
+  void layoutSave(String name, Map<String, dynamic> data) =>
+      _send({'t': 'layout_save', 'name': name, 'data': data});
+
+  Future<List<LayoutFile>> layoutList() async {
+    final r = await _ask(
+        'layout_list', {'t': 'layout_list'}, const Duration(seconds: 10));
+    return [
+      for (final f in (r['files'] as List? ?? const []))
+        LayoutFile('${f['name']}', '${f['file']}',
+            (f['time'] as num?)?.toInt() ?? 0),
+    ];
+  }
+
+  Future<Map<String, dynamic>> layoutLoad(String file) async {
+    final r = await _ask('layout_file', {'t': 'layout_load', 'file': file},
+        const Duration(seconds: 10));
+    return (r['data'] as Map?)?.cast<String, dynamic>() ?? const {};
   }
 
   /// Một phím hoặc tổ hợp: 'enter', 'backspace', 'ctrl+c'...
@@ -930,8 +1198,10 @@ class DeckConnection extends ChangeNotifier {
         retryAt = null;
         _setState(ConnState.online);
         requestCatalog();
-        if (_perfWanted) _send({'t': 'perf_watch', 'on': true});
-        if (_nowPlayingWanted) _send({'t': 'now_playing_watch', 'on': true});
+        // Agent mới kết nối không nhớ gì: xin lại mọi luồng đang cần.
+        for (final e in _watchers.entries) {
+          if (e.value.isNotEmpty) _send({'t': e.key, 'on': true});
+        }
         _announceRelay();
         _readBackup(msg);
         break;
@@ -998,7 +1268,45 @@ class DeckConnection extends ChangeNotifier {
         break;
 
       case 'now_playing':
-        nowPlaying.value = NowPlaying.fromJson(msg);
+        nowPlaying.value = NowPlaying.fromJson(msg, nowPlaying.value, _lastArt);
+        _lastArt = msg['art'] as String?;
+        break;
+
+      case 'system':
+        system.value = SystemState.fromJson(msg);
+        break;
+
+      case 'obs':
+        obs.value = ObsState.fromJson(msg);
+        break;
+
+      case 'plugin_state':
+        final next = Map<String, String>.of(pluginStates.value);
+        for (final it in (msg['items'] as List? ?? const [])) {
+          if (it is! Map) continue;
+          final st = it['state'];
+          next['${it['plugin']}|${it['action']}'] = st == null ? '' : '$st';
+        }
+        pluginStates.value = next;
+        break;
+
+      case 'toast':
+        toasts.add(t(msg['msg'] as String? ?? ''));
+        break;
+
+      case 'layout_push':
+        final data = msg['data'];
+        if (data is Map) {
+          onLayoutPush?.call(data.cast<String, dynamic>(),
+              (msg['pc_rev'] as num?)?.toInt() ?? 0);
+        }
+        break;
+
+      case 'plugins':
+      case 'macro_recorded':
+      case 'layout_list':
+      case 'layout_file':
+        _asks.remove(msg['t'])?.complete(msg);
         break;
 
       case 'perf':
@@ -1072,6 +1380,14 @@ class DeckConnection extends ChangeNotifier {
         _adoptReq = null;
         _sourcesReq = null;
         _vddReq = null;
+        final hadAsk = _asks.isNotEmpty;
+        for (final req in _asks.values) {
+          req.completeError(StateError(lastError!));
+        }
+        _asks.clear();
+        // Lỗi của một lệnh bấm từ ô (macro bị tắt, OBS chưa mở...): báo
+        // người dùng thay vì im lặng như chưa bấm.
+        if (msg['fatal'] != true && !hadAsk) toasts.add(lastError!);
         if (msg['fatal'] == true) {
           final code = msg['code'] as String? ?? '';
           final text = lastError ?? '';
@@ -1106,6 +1422,10 @@ class DeckConnection extends ChangeNotifier {
   void _onClosed() {
     _ping?.cancel();
     _ch = null;
+    for (final req in _asks.values) {
+      req.completeError(StateError(t('Mất kết nối tới máy tính')));
+    }
+    _asks.clear();
     latencyMs = null;
     screen.value = null;
     statuses = {};

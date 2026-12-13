@@ -13,19 +13,25 @@ import '../models/deck.dart';
 import '../services/deck_connection.dart';
 import '../services/link_restore.dart';
 import '../services/charging.dart';
+import '../services/live_tiles.dart';
 import '../services/store.dart';
+import '../services/tile_actions.dart';
 import '../services/wake_on_lan.dart';
 import '../services/wake_relay.dart';
 import '../services/platform/link_io.dart'
     if (dart.library.js_interop) '../services/platform/link_web.dart';
 import '../theme.dart';
 import '../widgets/clown_logo.dart';
+import '../widgets/deck_grid.dart';
 import '../widgets/deck_tile_view.dart';
+import '../widgets/live_tile.dart';
 import '../widgets/lang_picker.dart';
 import '../widgets/theme_switch.dart';
 import '../widgets/update_dialog.dart'
     if (dart.library.js_interop) '../widgets/update_dialog_web.dart';
 import '../widgets/media_bar.dart';
+import 'folder_screen.dart';
+import 'layout_sheets.dart';
 import 'tile_edit_screen.dart';
 import 'perf_screen.dart';
 import 'touchpad_screen.dart';
@@ -53,12 +59,40 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
   int _page = 0;
   bool _editing = false;
 
+  late final Store _storeRef;
+  late final TileTimers _timersRef;
+  StreamSubscription<String>? _toastSub;
+  Timer? _pluginPoll;
+  bool _wasOnline = false;
+
+  /// Tên riêng của màn hình này khi xin agent gửi trạng thái. Đổi ngôn ngữ /
+  /// máy tính thì màn hình mới dựng xong trước khi màn hình cũ bị huỷ; dùng
+  /// chung một tên thì màn hình cũ lúc huỷ sẽ tắt luôn phần của màn hình mới.
+  late final String _who = 'deck${identityHashCode(this)}';
+
+  void _alarm(String msg) {
+    if (mounted) showDeckSnack(context, msg, seconds: 4);
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
-    _connRef = context.read<DeckConnection>()..addListener(_followForeground);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _connect();
+      _onConn();
+    });
+    _connRef = context.read<DeckConnection>()
+      ..addListener(_followForeground)
+      ..addListener(_onConn);
+    _storeRef = context.read<Store>()..addListener(_syncWatches);
+    _timersRef = context.read<TileTimers>()..onAlarm = _alarm;
+    // Agent báo kết quả (đổi loa, lưu bố cục...) hoặc lỗi của một lệnh.
+    _toastSub = _connRef.toasts.stream.listen((msg) {
+      if (mounted && msg.isNotEmpty) showDeckSnack(context, msg, seconds: 3);
+    });
+    // Ô plugin có trạng thái: hỏi lại vài giây một lần.
+    _pluginPoll = Timer.periodic(const Duration(seconds: 5), (_) => _pollPlugins());
     // Nhịp mỗi giây chỉ để vẽ lại đồng hồ đếm ngược lúc đang thử lại.
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && !context.read<DeckConnection>().isOnline) setState(() {});
@@ -106,6 +140,16 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _connRef.removeListener(_followForeground);
+    _connRef.removeListener(_onConn);
+    _storeRef.removeListener(_syncWatches);
+    if (_timersRef.onAlarm == _alarm) _timersRef.onAlarm = null;
+    _toastSub?.cancel();
+    _pluginPoll?.cancel();
+    // Màn hình deck đi (đổi máy, đổi ngôn ngữ): thôi xin các luồng trạng thái
+    // của ô; màn hình mới dựng lên sẽ xin lại.
+    for (final cmd in _allWatches) {
+      _connRef.watch(cmd, _who, false);
+    }
     _tick?.cancel();
     _idleTimer?.cancel();
     for (final t in _wakeTimers) {
@@ -148,6 +192,74 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
     if (ModalRoute.of(context)?.isCurrent != true) return;
     _pager.animateToPage(target,
         duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+  }
+
+  static const _allWatches = [
+    'now_playing_watch',
+    'system_watch',
+    'obs_watch',
+    'perf_watch',
+  ];
+
+  /// Có ô nào cần trạng thái gì (bài đang phát, mic, OBS, số đo) thì xin
+  /// agent gửi; không còn ô nào thì thôi, đỡ tốn máy tính.
+  void _syncWatches() {
+    final conn = _connRef;
+    if (!mounted) return;
+    final need = conn.isOnline
+        ? watchesFor(_storeRef.pages.expand((p) => p.tiles))
+        : <String>{};
+    for (final cmd in _allWatches) {
+      var on = need.contains(cmd);
+      // Agent cũ không biết các lệnh này: đừng gửi kẻo bị báo lỗi.
+      if ((cmd == 'system_watch' || cmd == 'obs_watch') && !conn.hasNewTiles) {
+        on = false;
+      }
+      if (cmd == 'now_playing_watch' &&
+          conn.agentVersion < DeckConnection.nowPlayingAgentVersion) {
+        on = false;
+      }
+      conn.watch(cmd, _who, on);
+    }
+  }
+
+  /// Kết nối đổi trạng thái: vừa vào thì xin luồng trạng thái, hỏi plugin,
+  /// và lần đầu (chưa có bố cục riêng) thì mời chọn bố cục mẫu.
+  void _onConn() {
+    final online = _connRef.isOnline;
+    if (online != _wasOnline) {
+      _wasOnline = online;
+      _syncWatches();
+      if (online) _pollPlugins();
+    }
+    final store = _storeRef;
+    if (online &&
+        _connRef.catalog.isNotEmpty &&
+        !store.hasOwnLayout &&
+        !store.templateAsked &&
+        !_askingTemplate) {
+      _askingTemplate = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+          _askingTemplate = false;
+          return;
+        }
+        await showTemplateSheet(context, firstRun: true);
+        _askingTemplate = false;
+      });
+    }
+  }
+
+  bool _askingTemplate = false;
+
+  void _pollPlugins() {
+    final conn = _connRef;
+    if (!mounted || !conn.isOnline || !conn.hasNewTiles) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed &&
+        WidgetsBinding.instance.lifecycleState != null) {
+      return;
+    }
+    conn.pluginStateQuery(pluginItemsOf(_storeRef.pages.expand((p) => p.tiles)));
   }
 
   /// Gom các app có ô âm lượng trên mọi trang, báo cho agent theo dõi.
@@ -201,46 +313,18 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
   // ------------------------------------------------------------ hành động ô
 
   Future<void> _fire(int pageIndex, int slot, DeckTile tile) async {
-    final conn = context.read<DeckConnection>();
-    final store = context.read<Store>();
-    if (!conn.isOnline) {
-      _snack(t('Chưa kết nối tới thiết bị'));
+    if (tile.kind == TileKind.stat) {
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const PerfScreen()));
       return;
     }
-    HapticFeedback.mediumImpact();
-
-    // Ô hai trạng thái: mặt đang hiện quyết định hành động, bấm xong thì lật.
-    final flipped = store.isFlipped(pageIndex, slot);
-    final face = tile.face(flipped);
-
-    switch (tile.kind) {
-      case TileKind.app:
-        if (tile.appId != null) conn.launch(tile.appId!);
-        break;
-      case TileKind.macro:
-        if (face.keys.isNotEmpty) conn.macro(face.keys);
-        break;
-      case TileKind.media:
-        if (face.mediaAction != null) conn.media(face.mediaAction!);
-        break;
-      case TileKind.appVolume:
-        if (tile.appId != null && tile.volumeAction != null) {
-          conn.appVolume(tile.appId!, tile.volumeAction!);
-        }
-        break;
-      case TileKind.scene:
-        if (tile.steps.isEmpty) return;
-        conn.scene(tile.steps);
-        final label = tile.front.label;
-        _snack(label.isEmpty
-            ? t('Đang chạy chế độ…')
-            : t('Đang chạy "{0}"…', [label]));
-        break;
-      case TileKind.empty:
-        return;
-    }
-
-    if (tile.isToggle) await store.toggleFlip(pageIndex, slot);
+    await fireTile(
+      context,
+      tile,
+      flipKey: '$pageIndex:$slot',
+      openFolder: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => FolderScreen(pageIndex: pageIndex, slot: slot))),
+    );
   }
 
   void _forceClose(DeckTile tile) {
@@ -369,8 +453,17 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
       MaterialPageRoute(builder: (_) => TileEditScreen(tile: tile)),
     );
     if (result == null || !mounted) return;
-    await context.read<Store>().setTile(pageIndex, slot, result);
-    if (mounted) _syncVolumeWatch();
+    final store = context.read<Store>();
+    await store.setTile(pageIndex, slot, result);
+    if (!mounted) return;
+    _syncVolumeWatch();
+    // Xoá nhầm một ô (nhất là thư mục cả chục ô con) thì lấy lại được.
+    if (result.isEmpty && !tile.isEmpty) {
+      showDeckSnack(context, t('Đã xoá ô'),
+          actionLabel: t('Hoàn tác'),
+          seconds: 5,
+          onAction: () => store.setTile(pageIndex, slot, tile));
+    }
   }
 
   /// Nút cộng ở thanh dưới: tìm chỗ trống gần nhất, hết chỗ thì tự tạo trang mới.
@@ -392,14 +485,7 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
     await _edit(pageIndex, slot, DeckTile.empty);
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          backgroundColor: DeckColors.tile,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
-      );
+  void _snack(String msg) => showDeckSnack(context, msg);
 
   // ---------------------------------------------------------- nguồn máy tính
 
@@ -800,6 +886,17 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
                 _sheetItem(Icons.refresh_rounded,
                     t('Quét lại ứng dụng trên thiết bị'), 'rescan'),
                 _sheetItem(Icons.add_rounded, t('Thêm trang'), 'addPage'),
+                _sheetItem(Icons.dashboard_customize_rounded,
+                    t('Bố cục mẫu'), 'templates'),
+                _sheetItem(Icons.import_export_rounded,
+                    t('Xuất / nhập bố cục'), 'layoutIo'),
+                if (canUseManyPcs)
+                  _sheetItem(
+                      Icons.computer_rounded,
+                      store.otherPcs.isEmpty
+                          ? t('Máy tính khác')
+                          : t('Máy tính khác ({0})', [store.otherPcs.length]),
+                      'pcs'),
                 _sheetItem(Icons.drive_file_rename_outline_rounded,
                     t('Đổi tên trang này'), 'rename'),
                 if (store.pages.length > 1)
@@ -849,11 +946,26 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
         }
         break;
       case 'delPage':
-        await store.removePage(_page);
+        final index = _page;
+        final removed = store.pages[index];
+        await store.removePage(index);
         if (!mounted) return;
         setState(() => _page = 0);
         _pager.jumpToPage(0);
+        showDeckSnack(context, t('Đã xoá trang "{0}"', [removed.name]),
+            actionLabel: t('Hoàn tác'),
+            seconds: 6,
+            onAction: () => store.insertPage(index, removed));
         break;
+      case 'templates':
+        await showTemplateSheet(context);
+        break;
+      case 'layoutIo':
+        await showLayoutIoSheet(context);
+        break;
+      case 'pcs':
+        await showPcSheet(context);
+        return; // màn hình này có thể vừa được thay bằng màn hình máy khác
       case 'update':
         await showUpdateDialog(context);
         break;
@@ -1241,6 +1353,8 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final store = context.watch<Store>();
     final conn = context.watch<DeckConnection>();
+    // Bố cục mới (từ máy tính, nhập tệp) có ít trang hơn: về trang cuối.
+    if (_page >= store.pages.length) _page = store.pages.length - 1;
 
     // Đổi thời gian tự vào màn hình chờ trong bảng tuỳ chỉnh: đếm lại.
     if (store.standby.autoMinutes != _idleMinutes) {
@@ -1509,65 +1623,46 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
 
   Widget _grid(int pageIndex, Store store, DeckConnection conn) {
     final page = store.pages[pageIndex];
-    final capacity = store.capacity;
-    final firstEmpty = page.firstEmptySlot(capacity);
+    final firstEmpty = page.firstEmptySlot(store.capacity);
 
-    return LayoutBuilder(
-      builder: (context, c) {
-        final landscape = c.maxWidth > c.maxHeight;
-        // Dọc màn hình thì lật lưới lại cho ô khỏi bị dẹt.
-        final cols = landscape ? Store.cols : store.rows;
-        final rows = landscape ? store.rows : Store.cols;
-        const gap = 8.0;
-
-        // Ô giãn theo cả hai chiều cho kín vùng trống. Bản trước ép ô vuông
-        // theo chiều chật hơn: 5x2 gần kín màn hình nhưng 5x3 (cạnh vuông
-        // nhỏ đi một phần ba) chỉ còn hai phần ba bề ngang, dồn vào giữa.
-        // Giới hạn tỉ lệ rộng/cao để màn hình rất dài không làm ô dẹt lép.
-        const minRatio = 0.7, maxRatio = 2.3;
-        var cellW = (c.maxWidth - gap * (cols - 1)) / cols;
-        var cellH = (c.maxHeight - gap * (rows - 1)) / rows;
-        if (cellW / cellH > maxRatio) cellW = cellH * maxRatio;
-        if (cellW / cellH < minRatio) cellH = cellW / minRatio;
-        final gridW = cellW * cols + gap * (cols - 1);
-        final gridH = cellH * rows + gap * (rows - 1);
-
-        return Center(
-          child: SizedBox(
-            width: gridW,
-            height: gridH,
-            child: GridView.builder(
-              physics: const NeverScrollableScrollPhysics(),
-              padding: EdgeInsets.zero,
-              itemCount: capacity,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cols,
-                mainAxisSpacing: gap,
-                crossAxisSpacing: gap,
-                childAspectRatio: cellW / cellH,
-              ),
-              itemBuilder: (_, slot) {
-                final tile = page.tiles[slot];
-                return DeckTileView(
-                  tile: tile,
-                  app: tile.appId == null ? null : conn.catalogById[tile.appId],
-                  status: conn.statusOf(tile.appId),
-                  pending: conn.isPending(tile.appId),
-                  editing: _editing,
-                  flipped: store.isFlipped(pageIndex, slot),
-                  isFirstEmpty: slot == firstEmpty,
-                  onTap: () => (_editing || tile.isEmpty)
-                      ? _edit(pageIndex, slot, tile)
-                      : _fire(pageIndex, slot, tile),
-                  onEdit: () => _edit(pageIndex, slot, tile),
-                  onForceClose: () => _forceClose(tile),
-                  onPickWindow: tile.appId == null
-                      ? null
-                      : (w) => conn.focusWindow(tile.appId!, w.hwnd),
-                  onWindowList: () => _windowSheet(tile),
-                );
-              },
-            ),
+    return DeckGrid(
+      tiles: page.tiles,
+      rows: store.rows,
+      editing: _editing,
+      onSwap: (a, b) => store.swapTiles(pageIndex, a, b),
+      buildTile: (slot, tile) {
+        final key = '$pageIndex:$slot';
+        return LiveTile(
+          tile: tile,
+          liveKey: key,
+          builder: (live) => DeckTileView(
+            tile: tile,
+            app: tile.appId == null ? null : conn.catalogById[tile.appId],
+            status: conn.statusOf(tile.appId),
+            pending: conn.isPending(tile.appId),
+            editing: _editing,
+            flipped: store.isFlipped(pageIndex, slot),
+            isFirstEmpty: slot == firstEmpty,
+            live: live,
+            onTap: () => (_editing || tile.isEmpty)
+                ? _edit(pageIndex, slot, tile)
+                : _fire(pageIndex, slot, tile),
+            onHold: tile.kind == TileKind.timer
+                ? () {
+                    // Đồng hồ đang dừng: giữ để đặt lại. Chưa chạy: sửa ô.
+                    if (context.read<TileTimers>().reset(key)) {
+                      HapticFeedback.mediumImpact();
+                    } else {
+                      _edit(pageIndex, slot, tile);
+                    }
+                  }
+                : null,
+            onEdit: () => _edit(pageIndex, slot, tile),
+            onForceClose: () => _forceClose(tile),
+            onPickWindow: tile.appId == null
+                ? null
+                : (w) => conn.focusWindow(tile.appId!, w.hwnd),
+            onWindowList: () => _windowSheet(tile),
           ),
         );
       },
@@ -1587,18 +1682,37 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
               Row(
                 children: List.generate(
                   store.pages.length,
-                  (i) => GestureDetector(
-                    onTap: () => _pager.animateToPage(i,
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOut),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      margin: const EdgeInsets.only(right: 6),
-                      width: i == _page ? 18 : 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: i == _page ? DeckColors.accent : DeckColors.line,
-                        borderRadius: BorderRadius.circular(3),
+                  (i) => DragTarget<int>(
+                    // Đang sửa: kéo ô thả lên chấm trang khác để chuyển sang.
+                    onWillAcceptWithDetails: (_) => _editing && i != _page,
+                    onAcceptWithDetails: (d) async {
+                      final from = _page;
+                      final ok = await store.moveToPage(from, d.data, i);
+                      if (!mounted) return;
+                      HapticFeedback.mediumImpact();
+                      _snack(ok
+                          ? t('Đã chuyển sang "{0}"', [store.pages[i].name])
+                          : t('Trang "{0}" đã đầy', [store.pages[i].name]));
+                    },
+                    builder: (context, candidates, _) => GestureDetector(
+                      onTap: () => _pager.animateToPage(i,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        margin: EdgeInsets.only(
+                            right: 6, top: _editing ? 8 : 0,
+                            bottom: _editing ? 8 : 0),
+                        width: candidates.isNotEmpty
+                            ? 26
+                            : (i == _page ? 18 : (_editing ? 12 : 6)),
+                        height: candidates.isNotEmpty ? 12 : 6,
+                        decoration: BoxDecoration(
+                          color: candidates.isNotEmpty || i == _page
+                              ? DeckColors.accent
+                              : DeckColors.line,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
                       ),
                     ),
                   ),
@@ -1612,7 +1726,9 @@ class _DeckScreenState extends State<DeckScreen> with WidgetsBindingObserver {
               ],
               Flexible(
                 child: Text(
-                  '${page.name} · $used/${store.capacity}',
+                  _editing
+                      ? t('Giữ và kéo ô để đổi chỗ · thả lên chấm để sang trang')
+                      : '${page.name} · $used/${store.capacity}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: DeckColors.muted, fontSize: 12),

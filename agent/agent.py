@@ -29,10 +29,14 @@ import firewall
 import power
 import remote
 import remote_input
+import actions
 import now_playing
+import obs
+import plugins
 import parsec_vdd
 import screen
 import sources
+import system_ctl
 import security
 import updater
 import web_ui
@@ -48,7 +52,10 @@ ALLOW_MACROS = True        # đặt False nếu không muốn điện thoại g�
 # Tăng mỗi khi giao thức với app thay đổi. App so số này để báo người dùng
 # chạy lại agent sau khi cập nhật code — pull code xong mà quên tắt cửa sổ
 # agent cũ thì nó vẫn chạy bản cũ, mọi tính năng mới im lặng không hoạt động.
-AGENT_VERSION = 11
+AGENT_VERSION = 12
+
+# Lệnh có thể chạy lâu (bước chờ, chờ người gõ phím): chạy nền.
+SLOW_COMMANDS = {"macro", "macro_record", "plugin_run", "plugin_state", "obs"}
 # đặt False nếu không muốn điện thoại điều khiển chuột và gõ phím từ xa
 ALLOW_REMOTE_INPUT = True
 ALLOW_POWER = True         # đặt False nếu không muốn điện thoại tắt/ngủ máy
@@ -122,6 +129,20 @@ class Agent:
         self._np_watchers = {}
         self._np_kick = None
         self._np_pool = None
+        # Ô hệ thống (mic, loa, độ sáng, sáng/tối): ws -> lần gửi cuối.
+        self._sys_watchers = {}
+        self._sys_kick = None
+        self._sys_bright = None
+        self._sys_bright_at = 0.0
+        # OBS: kết nối tới OBS trên máy này, đẩy trạng thái cho điện thoại.
+        self._obs_watchers = set()
+        self.obs = obs.ObsClient(on_change=self._obs_changed, log=log)
+        cfg = self.state.get("obs") or {}
+        self.obs.configure(cfg.get("host"), cfg.get("port"),
+                           cfg.get("password", ""))
+        # Plugin Python trong thư mục plugins.
+        self.plugins = plugins.Plugins(log=log).load()
+        self._plugin_state_busy = set()   # ws đang được hỏi trạng thái plugin
         self._perf = None
         # Bản mới trên GitHub, None nếu đang là bản mới nhất.
         self.update = None
@@ -621,10 +642,78 @@ class Agent:
                 except Exception:
                     self._perf_watchers.discard(ws)
 
+    def _com_pool(self):
+        """Một luồng riêng khởi tạo COM kiểu MTA cho âm thanh, bảng nhạc của
+        Windows (dùng chung cho bài đang phát và ô hệ thống)."""
+        if self._np_pool is None:
+            import concurrent.futures
+            self._np_pool = concurrent.futures.ThreadPoolExecutor(
+                1, initializer=now_playing.init_thread,
+                thread_name_prefix="hedeck-com")
+        return self._np_pool
+
+    def _sys_soon(self):
+        if self._sys_kick is not None:
+            self.loop.call_later(0.3, self._sys_kick.set)
+
+    async def system_loop(self):
+        """Mỗi giây đọc trạng thái mic / loa / sáng-tối cho điện thoại có ô
+        hệ thống; độ sáng đọc chậm nên 30 giây một lần (hoặc ngay sau khi
+        chỉnh). Chỉ gửi khi có gì đổi."""
+        import time as _time
+        self._sys_kick = asyncio.Event()
+        while True:
+            try:
+                await asyncio.wait_for(self._sys_kick.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+            self._sys_kick.clear()
+            for ws in list(self._sys_watchers):
+                if ws not in self.clients:
+                    self._sys_watchers.pop(ws, None)
+            if not self._sys_watchers:
+                continue
+            want_bright = _time.monotonic() - self._sys_bright_at > 30
+            try:
+                st = await self.loop.run_in_executor(
+                    self._com_pool(), system_ctl.state, want_bright)
+            except Exception as exc:
+                log("Không đọc được trạng thái hệ thống:", exc)
+                continue
+            if want_bright:
+                self._sys_bright = st.get("brightness")
+                self._sys_bright_at = _time.monotonic()
+            st["brightness"] = self._sys_bright
+            msg = json.dumps({"t": "system", **st})
+            for ws in list(self._sys_watchers):
+                if self._sys_watchers.get(ws) == msg:
+                    continue
+                try:
+                    await ws.send(msg)
+                    self._sys_watchers[ws] = msg
+                except Exception:
+                    self._sys_watchers.pop(ws, None)
+
+    def _obs_changed(self):
+        if self._obs_watchers:
+            self._spawn(self._push_obs())
+
+    async def _push_obs(self):
+        msg = json.dumps({"t": "obs", **self.obs.public_state()})
+        for ws in list(self._obs_watchers):
+            if ws not in self.clients:
+                self._obs_watchers.discard(ws)
+                continue
+            try:
+                await ws.send(msg)
+            except Exception:
+                self._obs_watchers.discard(ws)
+        if not self._obs_watchers:
+            self.obs.want(False)
+
     async def now_playing_loop(self):
         """Mỗi giây đọc bài đang phát cho các điện thoại đang xem màn hình
         chờ; chỉ gửi khi có gì đổi. Bấm nút nhạc thì đọc lại ngay."""
-        import concurrent.futures
         self._np_kick = asyncio.Event()
         while True:
             try:
@@ -638,13 +727,9 @@ class Agent:
                     self._np_watchers.pop(ws, None)
             if not watchers:
                 continue
-            if self._np_pool is None:
-                self._np_pool = concurrent.futures.ThreadPoolExecutor(
-                    1, initializer=now_playing.init_thread,
-                    thread_name_prefix="hedeck-nhac")
             try:
                 info = await self.loop.run_in_executor(
-                    self._np_pool, now_playing.read)
+                    self._com_pool(), now_playing.read)
             except Exception as exc:
                 log("Không đọc được bài đang phát:", exc)
                 continue
@@ -1001,11 +1086,143 @@ class Agent:
             if not combos:
                 return {"t": "error", "msg": "Macro rỗng"}
             try:
-                await self.run_blocking(win_control.press_sequence, combos)
+                # Macro nhiều bước: tổ hợp phím, "wait:500", "text:...".
+                await self.run_blocking(actions.run_macro, combos)
             except ValueError as exc:
                 return {"t": "error", "msg": str(exc)}
             log("macro", " > ".join(combos))
             return {"t": "ok", "keys": combos}
+
+        if kind == "macro_record":
+            if not ALLOW_MACROS:
+                return {"t": "error", "msg": "Máy tính đang tắt macro"}
+            log("Đang ghi macro — gõ trên bàn phím máy tính, bấm Esc để dừng.")
+            try:
+                steps = await self.run_blocking(
+                    actions.record_macro, msg.get("seconds", 15))
+            except Exception as exc:
+                return {"t": "error", "msg": f"Không ghi được: {exc}"}
+            return {"t": "macro_recorded", "steps": steps}
+
+        if kind == "open_url":
+            try:
+                url = await self.run_blocking(actions.open_url, msg.get("url"))
+            except ValueError as exc:
+                return {"t": "error", "msg": str(exc)}
+            log("mở web", url)
+            return {"t": "ok"}
+
+        if kind == "text":
+            if not ALLOW_REMOTE_INPUT:
+                return {"t": "error", "msg": "Máy tính đang tắt điều khiển chuột và bàn phím"}
+            try:
+                await self.run_blocking(actions.type_snippet, msg.get("text"),
+                                        bool(msg.get("enter")))
+            except ValueError as exc:
+                return {"t": "error", "msg": str(exc)}
+            return {"t": "ok"}
+
+        if kind == "system":
+            try:
+                text = await self.loop.run_in_executor(
+                    self._com_pool(), system_ctl.run, str(msg.get("action")),
+                    msg.get("params") or {})
+            except Exception as exc:
+                return {"t": "error", "msg": str(exc)}
+            if str(msg.get("action", "")).startswith("brightness"):
+                self._sys_bright_at = 0.0       # đọc lại độ sáng ngay
+            self._sys_soon()
+            log("hệ thống:", text)
+            return {"t": "toast", "msg": text}
+
+        if kind == "system_watch":
+            if msg.get("on"):
+                self._sys_watchers[ws] = None
+                self._sys_soon()
+            else:
+                self._sys_watchers.pop(ws, None)
+            return None
+
+        if kind == "obs_watch":
+            if msg.get("on"):
+                self._obs_watchers.add(ws)
+            else:
+                self._obs_watchers.discard(ws)
+            self.obs.want(bool(self._obs_watchers))
+            return {"t": "obs", **self.obs.public_state()}
+
+        if kind == "obs_config":
+            cfg = {"host": str(msg.get("host") or "127.0.0.1")[:100],
+                   "port": int(msg.get("port") or obs.DEFAULT_PORT),
+                   "password": str(msg.get("password") or "")[:200]}
+            self.state["obs"] = cfg
+            save_state(self.state)
+            self.obs.configure(cfg["host"], cfg["port"], cfg["password"])
+            self.obs.want(True)
+            log("Đã lưu thiết lập OBS.")
+            return {"t": "obs", **self.obs.public_state()}
+
+        if kind == "obs":
+            try:
+                await self.obs.run(str(msg.get("action")), msg.get("params") or {})
+            except obs.ObsError as exc:
+                return {"t": "error", "msg": str(exc)}
+            except asyncio.TimeoutError:
+                return {"t": "error", "msg": "OBS không trả lời"}
+            return None
+
+        if kind == "plugins":
+            return {"t": "plugins", **self.plugins.listing()}
+
+        if kind == "plugin_run":
+            try:
+                text = await self.run_blocking(
+                    self.plugins.run, str(msg.get("plugin")),
+                    str(msg.get("action")), msg.get("args") or {})
+            except Exception as exc:
+                return {"t": "error", "msg": str(exc)}
+            return {"t": "toast", "msg": text} if text else {"t": "ok"}
+
+        if kind == "plugin_state":
+            # Hỏi song song, và bỏ lượt nếu lượt trước còn chạy: plugin gọi
+            # mạng (Home Assistant tắt) có thể mất vài giây mỗi ô.
+            if ws in self._plugin_state_busy:
+                return None
+            items = [it for it in (msg.get("items") or [])[:30]
+                     if isinstance(it, dict)]
+            self._plugin_state_busy.add(ws)
+            try:
+                states = await asyncio.gather(*(
+                    self.run_blocking(
+                        self.plugins.state, str(it.get("plugin")),
+                        str(it.get("action")), it.get("args") or {})
+                    for it in items))
+            finally:
+                self._plugin_state_busy.discard(ws)
+            out = [{"plugin": it.get("plugin"), "action": it.get("action"),
+                    "state": st} for it, st in zip(items, states)]
+            return {"t": "plugin_state", "items": out}
+
+        if kind == "layout_save":
+            try:
+                name = await self.run_blocking(
+                    actions.save_layout, msg.get("name"), msg.get("data"))
+            except (ValueError, OSError) as exc:
+                return {"t": "error", "msg": f"Không lưu được: {exc}"}
+            log(f"Đã lưu bố cục vào Tài liệu\\HeDeck\\{name}")
+            return {"t": "toast", "msg": f"Đã lưu {name} vào Tài liệu\\HeDeck"}
+
+        if kind == "layout_list":
+            return {"t": "layout_list",
+                    "files": await self.run_blocking(actions.list_layouts)}
+
+        if kind == "layout_load":
+            try:
+                data = await self.run_blocking(actions.load_layout,
+                                               msg.get("file"))
+            except (LookupError, ValueError, OSError) as exc:
+                return {"t": "error", "msg": str(exc)}
+            return {"t": "layout_file", "data": data}
 
         return {"t": "error", "msg": f"Lệnh không hỗ trợ: {kind}"}
 
@@ -1150,6 +1367,83 @@ class Agent:
 
     # -- vòng đời một kết nối ---------------------------------------------
 
+    # -- trình sửa bố cục trên máy tính -------------------------------------
+
+    def _editor_devices(self):
+        out = []
+        for dev_id, dev in self.state["devices"].items():
+            out.append({"id": dev_id, "name": dev.get("name", "Điện thoại"),
+                        "has_backup": bool(dev.get("backup")),
+                        "backup_at": dev.get("backup_at", 0),
+                        "online": dev_id in self._ws_device.values()})
+        return out
+
+    async def _reply_later(self, ws, msg):
+        try:
+            reply = await self.handle_command(ws, msg)
+            if reply:
+                await ws.send(json.dumps(reply))
+        except websockets.ConnectionClosed:
+            pass
+        except Exception as exc:
+            log("Lỗi khi chạy lệnh:", exc)
+
+    async def editor_session(self, ws):
+        """Trang /bo-cuc: xem và sửa bố cục từng điện thoại bằng chuột. Lưu
+        là cập nhật bản sao trên máy tính; điện thoại đang kết nối nhận ngay,
+        chưa kết nối thì nhận ở lần vào sau (pc_rev tăng)."""
+        log("Đã mở trình sửa bố cục trên máy tính.")
+        await ws.send(json.dumps({
+            "t": "editor_ready", "host_name": self.host_name,
+            "devices": self._editor_devices(),
+            "apps": catalog.public_view(self.apps) if self.catalog_ready else [],
+            "plugins": self.plugins.listing()["plugins"]}))
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            kind = msg.get("t")
+            if kind == "editor_get":
+                dev = self.state["devices"].get(str(msg.get("device")))
+                await ws.send(json.dumps({
+                    "t": "editor_layout", "device": msg.get("device"),
+                    "data": (dev or {}).get("backup")}))
+            elif kind == "editor_save":
+                dev_id = str(msg.get("device"))
+                dev = self.state["devices"].get(dev_id)
+                data = msg.get("data")
+                ok = (dev is not None and isinstance(data, dict)
+                      and isinstance(data.get("pages"), list)
+                      and 0 < len(data["pages"]) <= 50
+                      and len(json.dumps(data)) <= 512 * 1024)
+                if not ok:
+                    await ws.send(json.dumps({
+                        "t": "editor_error", "msg": "Bố cục không hợp lệ"}))
+                    continue
+                dev["backup"] = data
+                dev["backup_at"] = int(time.time())
+                dev["pc_rev"] = int(dev.get("pc_rev", 0)) + 1
+                save_state(self.state)
+                pushed = 0
+                for w, d in list(self._ws_device.items()):
+                    if d == dev_id:
+                        try:
+                            await w.send(json.dumps({
+                                "t": "layout_push", "data": data,
+                                "pc_rev": dev["pc_rev"]}))
+                            pushed += 1
+                        except Exception:
+                            pass
+                log(f"Đã sửa bố cục của {dev.get('name', 'điện thoại')} "
+                    f"trên máy tính{' (đã gửi sang điện thoại)' if pushed else ''}.")
+                await ws.send(json.dumps({
+                    "t": "editor_saved", "device": dev_id,
+                    "pushed": pushed, "pc_rev": dev["pc_rev"]}))
+            elif kind == "editor_devices":
+                await ws.send(json.dumps({
+                    "t": "editor_devices", "devices": self._editor_devices()}))
+
     async def serve(self, ws):
         peer = ws.remote_address[0] if ws.remote_address else "?"
 
@@ -1172,6 +1466,23 @@ class Agent:
                     continue
 
                 kind = msg.get("t")
+
+                if not authed and kind == "editor_hello":
+                    # Trình sửa bố cục trên chính máy tính này (trang
+                    # /bo-cuc mở trong trình duyệt của máy). Máy khác thì không.
+                    # Kiểm cả Origin: trang web lạ mở trong trình duyệt của
+                    # chính máy này cũng gọi được 127.0.0.1, chỉ trang
+                    # /bo-cuc của agent mới được sửa bố cục.
+                    origin = ws.request.headers.get("Origin", "") if ws.request else ""
+                    if not (web_ui.is_loopback(peer)
+                            and web_ui.is_editor_origin(origin)):
+                        await ws.send(json.dumps({
+                            "t": "error", "msg": "Chỉ dùng trên máy tính này",
+                            "fatal": True}))
+                        await ws.close()
+                        return
+                    await self.editor_session(ws)
+                    return
 
                 if not authed and kind == "pair":
                     if self.code_expired:
@@ -1263,7 +1574,11 @@ class Agent:
                         "v": AGENT_VERSION,
                         **self.session_info(),
                         "backup": self.state["devices"][msg["device_id"]].get(
-                            "backup")}))
+                            "backup"),
+                        # Bố cục sửa trên máy tính (trình sửa bố cục): số
+                        # lần sửa, điện thoại thấy lớn hơn lần đã nhận thì lấy.
+                        "pc_rev": self.state["devices"][msg["device_id"]].get(
+                            "pc_rev", 0)}))
                     continue
 
                 if not authed:
@@ -1273,6 +1588,11 @@ class Agent:
                     await ws.close()
                     return
 
+                if kind in SLOW_COMMANDS:
+                    # Macro có bước chờ, ghi macro: chạy nền, không chặn các
+                    # lệnh khác (ping, bấm ô) của điện thoại trong lúc đó.
+                    self._spawn(self._reply_later(ws, msg))
+                    continue
                 reply = await self.handle_command(ws, msg)
                 if reply:
                     await ws.send(json.dumps(reply))
@@ -1285,6 +1605,10 @@ class Agent:
             self._ws_device.pop(ws, None)
             self._screen_last.pop(ws, None)
             self._cursor_ws.pop(ws, None)
+            self._sys_watchers.pop(ws, None)
+            if ws in self._obs_watchers:
+                self._obs_watchers.discard(ws)
+                self.obs.want(bool(self._obs_watchers))
             # Điện thoại mất kết nối (tắt màn hình, mất Wi-Fi): đợi một lúc
             # cho nó kết nối lại rồi mới rút màn hình mở rộng.
             if ws is self._vdd_ws:
@@ -1339,6 +1663,7 @@ async def main(args, on_ready=None):
     agent._spawn(agent.status_loop())
     agent._spawn(agent.perf_loop())
     agent._spawn(agent.now_playing_loop())
+    agent._spawn(agent.system_loop())
     agent._spawn(agent.watch_console(ip, args.port))
     agent._spawn(agent.update_loop())
     # Dựng danh mục ở nền. Cổng đã mở trước nên điện thoại kết nối được ngay,

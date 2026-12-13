@@ -37,6 +37,14 @@ overlay — no dedicated hardware to buy.
 | **Second screen** | The phone shows one window (Discord, OBS, Spotify…) or a whole display of the PC; touch the picture to control it. Add a virtual display and it becomes a real extended display: drag windows onto it. See [MAN_HINH_PHU.md](docs/MAN_HINH_PHU.md) (Vietnamese). |
 | **Performance overlay** | FPS, 1% low, CPU/GPU temperature and load, VRAM, RAM, network — on the phone, not over your game. |
 | **Standby** | Lay the phone sideways for a full-screen clock (like iPhone StandBy): big digits, analog + calendar, red night mode, or a clock with PC temperatures and the **song playing** on the PC. Starts by itself when idle while charging. |
+| **Live system tiles** | Mic, speakers ↔ headset, monitor brightness, Windows light/dark theme — tiles show the PC's real state, even when you change it with the mouse. |
+| **OBS** | Switch scenes, start/stop streaming and recording (with a LIVE timer on the tile), mute or hide sources via OBS WebSocket v5. |
+| **Folders, wide tiles** | Put a whole page of tiles into one folder. 2×1 wide tiles for music (with album art), timers, CPU/GPU temperature. |
+| **Web, snippets, timers** | Open a website, type a canned snippet, or run a countdown / Pomodoro right on the phone. |
+| **Starter layouts** | On first run pick Streamer, Gamer, Office or Video editing and get a ready page. |
+| **Edit with a mouse** | HeDeck window → **Sửa bố cục** (Edit layout): drag and drop on the PC, the phone updates on save. Export / import `.hedeck` files to share. |
+| **Plugins** | Write your own actions in Python (Home Assistant lights, screenshots…). See [PLUGIN.md](docs/PLUGIN.md) (Vietnamese). |
+| **Several PCs** | One phone controls several PCs, each with its own layout; switch in the menu. |
 | **Scenes** | One tap opens and closes several apps: "Gaming" opens Discord and your game, closes Chrome. |
 | **Keyboard macros** | A tile types `ctrl+shift+p`, or a whole multi-step sequence. |
 | **Per-app volume** | Turn down background music without turning down voices. |

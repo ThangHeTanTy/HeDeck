@@ -81,6 +81,39 @@ def _master_volume():
 
 
 _manager = None
+_art_cache = {}     # (tên bài, ca sĩ) -> ảnh bìa base64 (hoặc "")
+
+
+def _thumbnail(props):
+    """Ảnh bìa bài hát thu nhỏ 160 px, JPEG base64. Rỗng nếu không có."""
+    key = (getattr(props, "title", ""), getattr(props, "artist", ""))
+    if key in _art_cache:
+        return _art_cache[key]
+    art = ""
+    try:
+        ref = props.thumbnail
+        if ref is not None:
+            import base64
+            import io
+
+            from PIL import Image
+            from winrt.windows.storage.streams import Buffer, InputStreamOptions
+            stream = ref.open_read_async().get()
+            size = min(int(stream.size), 4 * 1024 * 1024)
+            buf = Buffer(size)
+            stream.read_async(buf, size, InputStreamOptions.READ_AHEAD).get()
+            raw = bytes(buf)[:buf.length]
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            img.thumbnail((160, 160))
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=80)
+            art = base64.b64encode(out.getvalue()).decode()
+    except Exception:
+        art = ""
+    if len(_art_cache) > 50:
+        _art_cache.clear()
+    _art_cache[key] = art
+    return art
 
 
 def read():
@@ -114,5 +147,6 @@ def read():
         "album": (getattr(props, "album_title", "") or "")[:120] if props else "",
         "app": app_name(getattr(session, "source_app_user_model_id", "")),
         "playing": bool(info) and int(info.playback_status) == PLAYING,
+        "art": _thumbnail(props) if props else "",
     })
     return out

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
 import '../models/deck.dart';
+import '../services/live_tiles.dart';
 import '../theme.dart';
 import 'app_icon.dart';
 import 'icon_library.dart';
@@ -47,6 +48,13 @@ class DeckTileView extends StatefulWidget {
   /// Giữ một ô số hoặc chạm "+N": mở danh sách đầy đủ các cửa sổ.
   final VoidCallback? onWindowList;
 
+  /// Trạng thái thật (số đo, đồng hồ, mic đang tắt...). null: ô thường.
+  final LiveFace? live;
+
+  /// Giữ ô (ngoài lúc sửa bố cục) làm việc này thay vì mở màn hình sửa —
+  /// ví dụ đặt lại đồng hồ hẹn giờ.
+  final VoidCallback? onHold;
+
   const DeckTileView({
     super.key,
     required this.tile,
@@ -61,6 +69,8 @@ class DeckTileView extends StatefulWidget {
     this.isFirstEmpty = false,
     this.onPickWindow,
     this.onWindowList,
+    this.live,
+    this.onHold,
   });
 
   @override
@@ -147,6 +157,8 @@ class _DeckTileViewState extends State<DeckTileView>
   String? get _caption {
     final tile = widget.tile;
     if (tile.isEmpty) return widget.isFirstEmpty ? t('Thêm ô') : null;
+    final liveCaption = widget.live?.caption;
+    if (liveCaption != null && liveCaption.isNotEmpty) return liveCaption;
     final label = _face.label;
     if (label.isNotEmpty) return label;
     // Macro không đặt tên thì hiện tổ hợp phím: icon giống nhau hết, không có
@@ -157,11 +169,33 @@ class _DeckTileViewState extends State<DeckTileView>
     if (tile.kind == TileKind.scene && tile.steps.isNotEmpty) {
       return t('{0} bước', [tile.steps.length]);
     }
-    return null;
+    switch (tile.kind) {
+      case TileKind.folder:
+        return t('{0} ô', [tile.children.where((c) => !c.isEmpty).length]);
+      case TileKind.url:
+        final url = tile.param('url');
+        return Uri.tryParse(url.contains('://') ? url : 'https://$url')?.host ??
+            url;
+      case TileKind.text:
+        return tile.param('text').replaceAll('\n', ' ');
+      case TileKind.system:
+        return systemLabels[tile.param('action')];
+      case TileKind.obs:
+        final a = tile.param('action');
+        if (a == 'scene') return tile.param('scene');
+        if (a == 'mute') return tile.param('input');
+        if (a == 'source') return tile.param('source');
+        return obsLabels[a];
+      case TileKind.plugin:
+        return tile.param('action');
+      default:
+        return null;
+    }
   }
 
   /// Tên tự đặt hiện sáng, chữ gợi ý hiện mờ.
-  bool get _captionIsName => _face.label.isNotEmpty;
+  bool get _captionIsName =>
+      _face.label.isNotEmpty || (widget.live?.caption?.isNotEmpty ?? false);
 
   IconData get _glyph {
     // Icon người dùng chọn từ thư viện luôn được ưu tiên.
@@ -183,6 +217,34 @@ class _DeckTileViewState extends State<DeckTileView>
         };
       case TileKind.scene:
         return Icons.auto_awesome_rounded;
+      case TileKind.folder:
+        return Icons.folder_rounded;
+      case TileKind.url:
+        return Icons.public_rounded;
+      case TileKind.text:
+        return Icons.short_text_rounded;
+      case TileKind.system:
+        return switch (widget.tile.param('action')) {
+          'audio_out' => Icons.headset_rounded,
+          'brightness_up' => Icons.brightness_high_rounded,
+          'brightness_down' => Icons.brightness_low_rounded,
+          'dark_mode' => Icons.contrast_rounded,
+          _ => Icons.mic_rounded,
+        };
+      case TileKind.obs:
+        return switch (widget.tile.param('action')) {
+          'stream' => Icons.sensors_rounded,
+          'record' => Icons.fiber_manual_record_rounded,
+          'mute' => Icons.mic_rounded,
+          'source' => Icons.visibility_rounded,
+          _ => Icons.movie_filter_rounded,
+        };
+      case TileKind.timer:
+        return Icons.timer_rounded;
+      case TileKind.stat:
+        return Icons.thermostat_rounded;
+      case TileKind.plugin:
+        return Icons.extension_rounded;
       case TileKind.empty:
         return Icons.add_rounded;
     }
@@ -220,7 +282,10 @@ class _DeckTileViewState extends State<DeckTileView>
       },
       onTap: _handleTap,
       // Ô đang chạy dùng cú giữ để tắt, nên sửa ô phải qua nút bút chì.
-      onLongPress: _canForceClose ? null : widget.onEdit,
+      // Đang sửa bố cục thì cú giữ là để kéo ô đi (DeckGrid lo).
+      onLongPress: widget.editing || _canForceClose
+          ? null
+          : (widget.onHold ?? widget.onEdit),
       child: AnimatedScale(
         scale: _down ? 0.96 : 1,
         duration: const Duration(milliseconds: 90),
@@ -274,15 +339,21 @@ class _DeckTileViewState extends State<DeckTileView>
     final state = _borderState;
     final showCaption = caption != null || holding;
 
-    final baseBorder = switch (state) {
-      TileBorder.live => DeckColors.live,
-      TileBorder.pending => DeckColors.accent,
-      TileBorder.idle => widget.tile.isToggle && widget.flipped
-          // Ô hai trạng thái đang bật: viền theo màu mặt phụ.
-          ? DeckColors.swatch(widget.tile.back.accent)
-          : Colors.transparent,
-    };
-    final borderWidth = (state == TileBorder.idle &&
+    final live = widget.live;
+    final liveOn = live != null && live.active;
+    final liveColor = live?.color ?? DeckColors.accent;
+    final baseBorder = liveOn
+        ? liveColor
+        : switch (state) {
+            TileBorder.live => DeckColors.live,
+            TileBorder.pending => DeckColors.accent,
+            TileBorder.idle => widget.tile.isToggle && widget.flipped
+                // Ô hai trạng thái đang bật: viền theo màu mặt phụ.
+                ? DeckColors.swatch(widget.tile.back.accent)
+                : Colors.transparent,
+          };
+    final borderWidth = (!liveOn &&
+            state == TileBorder.idle &&
             !(widget.tile.isToggle && widget.flipped))
         ? 0.0
         : 2.5;
@@ -296,6 +367,9 @@ class _DeckTileViewState extends State<DeckTileView>
           decoration: BoxDecoration(
             color: tile.isEmpty
                 ? DeckColors.tileDim
+                : liveOn
+                    ? Color.alphaBlend(
+                        liveColor.withValues(alpha: 0.14), DeckColors.tile)
                 : (widget.tile.isToggle && widget.flipped
                     // Nền sáng hơn một chút khi đang bật, thấy ngay từ xa.
                     ? Color.alphaBlend(
@@ -364,6 +438,24 @@ class _DeckTileViewState extends State<DeckTileView>
           ),
         ),
 
+        // Tiến độ hẹn giờ / độ sáng: vạch mỏng ở đáy ô.
+        if (live?.progress != null)
+          Positioned(
+            left: 10,
+            right: 10,
+            bottom: 3,
+            height: 3,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: live!.progress!.clamp(0.0, 1.0),
+                backgroundColor: DeckColors.line,
+                color: liveColor,
+                minHeight: 3,
+              ),
+            ),
+          ),
+
         // Viền đỏ chạy dần quanh ô khi đang giữ để tắt.
         if (holding)
           IgnorePointer(
@@ -395,6 +487,72 @@ class _DeckTileViewState extends State<DeckTileView>
           size: box.clamp(24.0, 56.0), color: DeckColors.muted);
     }
 
+    final live = widget.live;
+    final dim = live?.dim ?? false;
+    final tint = dim ? DeckColors.muted : DeckColors.swatch(_face.accent);
+
+    // Ảnh bìa bài đang phát: phủ vuông giữa ô, kèm dấu phát/dừng nhỏ.
+    final art = live?.image;
+    if (art != null) {
+      return SizedBox(
+        width: box,
+        height: box,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.memory(art,
+                  fit: BoxFit.cover, gaplessPlayback: true),
+            ),
+            if (live?.icon != null)
+              Align(
+                alignment: Alignment.bottomRight,
+                child: Container(
+                  margin: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(20)),
+                  child: Icon(live!.icon,
+                      size: (box * 0.22).clamp(12.0, 26.0),
+                      color: Colors.white),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    // Số đo / đồng hồ: chữ lớn co theo ô.
+    final big = live?.big;
+    if (big != null) {
+      return SizedBox(
+        width: box * 1.6,
+        height: box * 0.8,
+        child: FittedBox(
+          fit: BoxFit.contain,
+          child: Text(
+            big,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 48,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: dim ? DeckColors.muted : (live?.color ?? tint),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Trạng thái thật đổi icon (mic → mic gạch...).
+    if (live?.icon != null) {
+      return Icon(live!.icon,
+          size: box.clamp(24.0, 140.0),
+          color: live.active ? (live.color ?? tint) : tint);
+    }
+
     // Chọn icon từ thư viện thì dùng icon đó, kể cả với ô ứng dụng.
     final chosen = IconLibrary.lookup(_face.icon);
     if (chosen != null) {
@@ -414,7 +572,7 @@ class _DeckTileViewState extends State<DeckTileView>
     return Icon(
       _glyph,
       size: box.clamp(24.0, 140.0),
-      color: DeckColors.swatch(_face.accent),
+      color: tint,
     );
   }
 }

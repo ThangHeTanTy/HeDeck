@@ -322,6 +322,79 @@ def main():
     req = (HERE / "requirements.txt").read_text(encoding="utf-8")
     check("cài kèm thư viện đọc bài đang phát", "winrt-Windows.Media.Control" in req)
 
+    # --- Ô mới: macro, URL, đoạn văn, hệ thống, OBS, plugin ----------------
+    print("\n[Ô mới]")
+    import actions
+    plan = actions.plan_macro(["ctrl+c", "wait:250", "text:xin chào", "", "alt+tab"])
+    check("macro nhiều bước: phím, chờ, gõ chữ",
+          plan == [("keys", "ctrl+c"), ("wait", 250), ("text", "xin chào"),
+                   ("keys", "alt+tab")])
+    bad = 0
+    for items in ([], ["wait:abc"], ["wait:10000"] * 7, ["a"] * 61):
+        try:
+            actions.plan_macro(items)
+        except ValueError:
+            bad += 1
+    check("macro rỗng / chờ quá lâu / quá dài thì từ chối", bad == 4)
+    check("ghi macro: tên phím và chèn bước chờ khi dừng tay",
+          actions.combo_name({"shift", "ctrl"}, 0x50) == "ctrl+shift+p"
+          and actions.combo_name(set(), 0x70) == "f1"
+          and actions.events_to_steps([(0, "a"), (100, "b"), (900, "c")])
+          == ["a", "b", "wait:800", "c"])
+    check("ô trang web chỉ mở http/https",
+          actions.safe_url("youtube.com") == "https://youtube.com"
+          and actions.safe_url("file:///C:/Windows") is None
+          and actions.safe_url("javascript:alert(1)") is None)
+    check("tên tệp bố cục an toàn",
+          actions.layout_name('Stream: "chính"/2') == "Stream chính2.hedeck"
+          and actions.layout_name("..") == "Bố cục.hedeck")
+    import system_ctl
+    check("đổi loa ↔ tai nghe xoay vòng",
+          system_ctl.next_device(["a", "b"], "a") == "b"
+          and system_ctl.next_device(["a", "b"], "b") == "a"
+          and system_ctl.next_device(["a", "b"], "x") == "a"
+          and system_ctl.next_device([], "a") is None)
+    check("độ sáng tăng giảm theo bước 10, trong 0..100",
+          system_ctl.step_brightness(47, 10) == 60
+          and system_ctl.step_brightness(5, -10) == 0
+          and system_ctl.step_brightness(None, 10) == 60)
+    import obs
+    check("xác thực obs-websocket v5 đúng công thức",
+          obs.auth_string("supersecretpassword",
+                          "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=",
+                          "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=")
+          == "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4="
+          and obs.timecode_seconds("01:02:03.500") == 3723)
+    import plugins
+    import web_ui
+    pl = plugins.Plugins(log=lambda *a: None).load().listing()
+    check("nạp plugin mẫu (chụp màn hình, Home Assistant)",
+          {p["id"] for p in pl["plugins"]} >= {"chup_man_hinh", "home_assistant"}
+          and not pl["errors"])
+    for k in ("macro_record", "open_url", "text", "system", "system_watch",
+              "obs_watch", "obs_config", "obs", "plugins", "plugin_run",
+              "plugin_state", "layout_save", "layout_list", "layout_load"):
+        if f'if kind == "{k}"' not in source:
+            check(f"agent nối lệnh {k}", False)
+            break
+    else:
+        check("agent nối các lệnh ô mới", True)
+    check("sửa bố cục trên máy tính: chỉ máy này, đúng trang /bo-cuc",
+          "web_ui.is_editor_origin(origin)" in source
+          and web_ui.is_editor_origin("http://127.0.0.1:8787")
+          and not web_ui.is_editor_origin("http://evil.example")
+          and not web_ui.is_editor_origin("")
+          and web_ui.is_loopback("127.0.0.1") and not web_ui.is_loopback("192.168.1.5")
+          and (HERE / "editor" / "index.html").is_file())
+    check("gửi bố cục sửa trên máy tính sang điện thoại",
+          '"t": "layout_push"' in source and '"pc_rev"' in source)
+    check("ảnh bìa bài đang phát", '"art"' in
+          (HERE / "now_playing.py").read_text(encoding="utf-8"))
+    for f in ("../.github/workflows/release.yml", "build_exe.bat"):
+        txt = (HERE / f).read_text(encoding="utf-8")
+        check(f"đóng gói kèm trang sửa bố cục và plugin ({pathlib.Path(f).name})",
+              "editor;editor" in txt and "plugins;plugins" in txt)
+
     # --- Bảo mật ----------------------------------------------------------
     print("\n[Bảo mật]")
     sec_src = (HERE / "security.py").read_text(encoding="utf-8")
