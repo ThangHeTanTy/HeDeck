@@ -533,6 +533,7 @@ hedeck/
 │   ├── instance.py        chỉ cho một agent chạy mỗi lúc
 │   ├── CAI_BAT_MAY_TU_XA.bat   cấu hình Windows cho Wake-on-LAN
 │   ├── TU_CHAY_CUNG_WINDOWS.bat agent tự chạy khi đăng nhập
+│   ├── GO_CAI_DAT.bat     gỡ sạch agent (cùng go_cai_dat.ps1)
 │   ├── security.py        chặn IP lạ, chữ ký Ed25519
 │   └── kiem_tra_*.py      công cụ tự kiểm tra và chẩn đoán
 ├── flutter_app/lib/       phần chạy trên điện thoại

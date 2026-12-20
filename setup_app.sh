@@ -9,6 +9,8 @@ command -v flutter >/dev/null || { echo "Không tìm thấy Flutter trong PATH."
 
 echo "[1/4] Sinh phần khung Android..."
 flutter create . --platforms=android --project-name hedeck --org com.hedeck
+# flutter create sinh test mẫu gọi MyApp (app không có) làm hỏng flutter test.
+rm -f test/widget_test.dart
 
 echo "[2/4] Vá AndroidManifest cho HeDeck..."
 MANIFEST="android/app/src/main/AndroidManifest.xml"

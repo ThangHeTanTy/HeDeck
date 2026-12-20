@@ -11,6 +11,7 @@ Windows và không mở cổng mạng.
 
 import ast
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).parent
@@ -394,6 +395,13 @@ def main():
         txt = (HERE / f).read_text(encoding="utf-8")
         check(f"đóng gói kèm trang sửa bố cục và plugin ({pathlib.Path(f).name})",
               "editor;editor" in txt and "plugins;plugins" in txt)
+    # Mọi file trong HeDeckAgent.zip đều phải có trong danh sách GO_CAI_DAT xoá.
+    release = (HERE / "../.github/workflows/release.yml").read_text(encoding="utf-8")
+    uninstall = (HERE / "go_cai_dat.ps1").read_text(encoding="utf-8")
+    packed = set(re.findall(r"agent\\(?:dist\\)?([\w.]+\.(?:exe|bat|ps1|txt))", release))
+    check("gói cài kèm GO_CAI_DAT.bat, file gỡ xoá đủ file trong gói",
+          {"GO_CAI_DAT.bat", "go_cai_dat.ps1", "HeDeckAgent.exe"} <= packed
+          and all(f'"{name}"' in uninstall for name in packed))
 
     # --- Bảo mật ----------------------------------------------------------
     print("\n[Bảo mật]")
