@@ -31,6 +31,13 @@ Tuỳ chọn
                              (Wake-on-LAN). Cần cắm dây LAN và bật trong BIOS,
                              xem docs/BAT_MAY_TU_XA.md trên GitHub.
 
+Gỡ cài đặt
+----------
+Chạy GO_CAI_DAT.bat. File tự tắt agent, bỏ tự chạy cùng Windows, xoá quy tắc
+tường lửa, dữ liệu trong %USERPROFILE%\.hedeck và các file của agent. Hỏi
+riêng trước khi gỡ driver màn hình ảo và trước khi xoá file của bạn
+(Tài liệu\HeDeck, Ảnh\HeDeck). Windows hỏi quyền Administrator: bấm Có (Yes).
+
 Cập nhật
 --------
 Agent tự hỏi GitHub khi mở và mỗi 12 giờ. Có bản mới thì cửa sổ agent hiện

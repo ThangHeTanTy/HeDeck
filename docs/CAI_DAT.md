@@ -41,6 +41,7 @@ Tuỳ chọn, trong cùng thư mục:
 |---|---|
 | `TU_CHAY_CUNG_WINDOWS.bat` | Agent tự chạy ngầm ở khay mỗi khi đăng nhập Windows, không mở cửa sổ nào. Chạy lại để gỡ. |
 | `CAI_BAT_MAY_TU_XA.bat` | Cấu hình để bật máy từ điện thoại. Xem [BAT_MAY_TU_XA.md](BAT_MAY_TU_XA.md). |
+| `GO_CAI_DAT.bat` | Gỡ sạch agent khỏi máy. Xem [Gỡ cài đặt](#gỡ-cài-đặt). |
 
 ## 2. Điện thoại Android — app
 
@@ -132,6 +133,21 @@ kiểm tra mã SHA-256, thay file và tự mở lại. Tải hỏng thì giữ n
 ## Gỡ cài đặt
 
 - **App:** gỡ như mọi app Android.
-- **Agent:** chuột phải icon ở khay → **Thoát HeDeck Agent**, chạy lại
-  `TU_CHAY_CUNG_WINDOWS.bat` nếu đã bật tự chạy, rồi xoá thư mục agent. Dữ liệu (điện thoại đã ghép, danh mục app) nằm ở
-  `%USERPROFILE%\.hedeck`, xoá luôn nếu muốn sạch hẳn.
+- **Agent:** chạy `GO_CAI_DAT.bat` trong thư mục agent, bấm **Có (Yes)** khi
+  Windows hỏi quyền Administrator. File tự làm hết:
+  - tắt agent, bỏ tự chạy cùng Windows;
+  - xoá quy tắc tường lửa của HeDeck (kể cả `HeDeck-Tailscale`);
+  - xoá dữ liệu `%USERPROFILE%\.hedeck` (điện thoại đã ghép, danh mục app,
+    bố cục, plugin, mật khẩu OBS);
+  - xoá `HeDeckAgent.exe` và các file đi kèm. Chỉ xoá đúng file của HeDeck,
+    nên giải nén lẫn trong Downloads cũng không mất file khác.
+
+  Hỏi riêng trước khi gỡ driver màn hình ảo (Parsec VDD, nếu đã cài cho Màn
+  hình mở rộng) và trước khi xoá file bạn tạo (`Tài liệu\HeDeck`,
+  `Ảnh\HeDeck`). Thiết lập bật máy từ xa (Wake-on-LAN, tắt Fast Startup) để
+  nguyên, không ảnh hưởng gì.
+
+  Bản agent cũ chưa có `GO_CAI_DAT.bat` thì tải bản mới về, hoặc gỡ tay:
+  chuột phải icon ở khay → **Thoát HeDeck Agent**, chạy lại
+  `TU_CHAY_CUNG_WINDOWS.bat` nếu đã bật tự chạy, xoá thư mục agent và
+  `%USERPROFILE%\.hedeck`.

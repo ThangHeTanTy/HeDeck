@@ -143,6 +143,10 @@ space while you work:
 every time you sign in to Windows (run it again to undo).
 `CAI_BAT_MAY_TU_XA.bat` sets up Wake-on-LAN; see
 [docs/BAT_MAY_TU_XA.md](docs/BAT_MAY_TU_XA.md) (Vietnamese) for the BIOS side.
+`GO_CAI_DAT.bat` uninstalls the agent completely: it stops it, removes the
+autostart, the firewall rules, the data in `%USERPROFILE%\.hedeck` and the
+agent's own files, and asks before removing the virtual display driver or
+your saved layouts and screenshots.
 
 ---
 
