@@ -105,13 +105,13 @@ if (-not (Test-Path $xmlDir)) { New-Item -ItemType Directory -Path $xmlDir -Forc
 Copy-Item "..\android_patch\network_security_config.xml" $xmlDir -Force
 Remove-Item (Join-Path $xmlDir "update_paths.xml") -ErrorAction SilentlyContinue
 
-# 6. Nen khoi dong trang, khop voi man hinh mo dau cua app
+# 6. Nen khoi dong mau toi, khop voi man hinh mo dau cua app
 foreach ($dir in @("android\app\src\main\res\drawable",
                    "android\app\src\main\res\drawable-v21")) {
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     Copy-Item "..\android_patch\launch_background.xml" $dir -Force
 }
-Write-Host "  + Da dat nen khoi dong mau trang"
+Write-Host "  + Da dat nen khoi dong mau toi"
 
 # 6a. Go bo phan tat Impeller neu ban cu da them.
 # Truoc day script nay tat Impeller vi tuong no gay man hinh den. Chan doan sai:

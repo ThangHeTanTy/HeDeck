@@ -59,6 +59,84 @@
       } catch (e) {}
     };
 
+    // Kho ảnh nhỏ (icon đã tải, ảnh tự chọn) cho services/platform/
+    // blob_store_web.dart. Dùng IndexedDB vì Cache API chỉ có trên https.
+    (function () {
+      var open = null;
+      function db() {
+        return open || (open = new Promise(function (ok, fail) {
+          var r = indexedDB.open("hedeck", 1);
+          r.onupgradeneeded = function () { r.result.createObjectStore("blobs"); };
+          r.onsuccess = function () { ok(r.result); };
+          r.onerror = function () { fail(r.error); };
+        }));
+      }
+      function run(mode, work) {
+        return db().then(function (d) {
+          return new Promise(function (ok, fail) {
+            var r = work(d.transaction("blobs", mode).objectStore("blobs"));
+            r.onsuccess = function () { ok(r.result); };
+            r.onerror = function () { fail(r.error); };
+          });
+        });
+      }
+      window.hedeckBlobGet = function (id) {
+        return run("readonly", function (s) { return s.get(id); })
+            .then(function (v) { return v || null; });
+      };
+      window.hedeckBlobPut = function (id, data) {
+        // Chép ra mảng riêng: mảng Flutter đưa sang có thể là một góc của
+        // vùng nhớ lớn hơn nhiều.
+        var copy = new Uint8Array(data);
+        return run("readwrite", function (s) { return s.put(copy, id); })
+            .then(function () { return null; });
+      };
+
+      // Chọn ảnh rồi thu nhỏ còn maxSide. Ảnh động (GIF) giữ nguyên nếu
+      // keepGif và không quá 4 MB. Trả về null nếu người dùng bỏ qua.
+      var cancelLast = null;
+      window.hedeckPickImage = function (maxSide, keepGif) {
+        if (cancelLast) cancelLast();
+        return new Promise(function (ok, fail) {
+          cancelLast = function () { ok(null); };
+          var input = document.createElement("input");
+          input.type = "file";
+          input.accept = "image/*";
+          input.style.display = "none";
+          document.body.appendChild(input);
+          input.addEventListener("cancel", function () { input.remove(); ok(null); });
+          input.addEventListener("change", function () {
+            var file = input.files && input.files[0];
+            input.remove();
+            if (!file) return ok(null);
+            if (keepGif && file.type === "image/gif" && file.size <= 4 * 1024 * 1024) {
+              return file.arrayBuffer()
+                  .then(function (b) { ok(new Uint8Array(b)); }, fail);
+            }
+            var img = new Image(), url = URL.createObjectURL(file);
+            img.onerror = function () { URL.revokeObjectURL(url); fail("anh hong"); };
+            img.onload = function () {
+              var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+              var c = document.createElement("canvas");
+              c.width = Math.max(1, Math.round(img.width * scale));
+              c.height = Math.max(1, Math.round(img.height * scale));
+              var g = c.getContext("2d");
+              g.imageSmoothingQuality = "high";
+              g.drawImage(img, 0, 0, c.width, c.height);
+              URL.revokeObjectURL(url);
+              // Icon có thể trong suốt: PNG. Hình nền thì JPEG cho nhẹ.
+              c.toBlob(function (b) {
+                if (!b) return fail("anh hong");
+                b.arrayBuffer().then(function (x) { ok(new Uint8Array(x)); }, fail);
+              }, maxSide <= 512 ? "image/png" : "image/jpeg", 0.86);
+            };
+            img.src = url;
+          });
+          input.click();
+        });
+      };
+    })();
+
     // Ẩn màn hình chờ khi Flutter vẽ xong khung hình đầu tiên.
     window.addEventListener("flutter-first-frame", function () {
       var s = document.getElementById("splash");

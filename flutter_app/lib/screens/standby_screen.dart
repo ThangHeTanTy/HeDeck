@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../l10n/l10n.dart';
 import '../models/perf.dart';
 import '../services/deck_connection.dart';
+import '../services/display_mode.dart';
 import '../services/store.dart';
 import '../theme.dart';
 
@@ -65,10 +66,13 @@ class _StandbyScreenState extends State<StandbyScreen> {
     _syncWatch();
     _scheduleTick();
     _showControls();
+    // Đồng hồ đứng yên cả đêm thì không cần 120 Hz.
+    setHighRefresh(false);
   }
 
   @override
   void dispose() {
+    setHighRefresh(_store.highRefresh);
     _tick?.cancel();
     _hide?.cancel();
     _store.removeListener(_syncWatch);
@@ -647,6 +651,13 @@ class _PcPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final conn = context.watch<DeckConnection>();
+    return ListenableBuilder(
+      listenable: Listenable.merge([conn.perfLive, conn.latency]),
+      builder: (context, _) => _panelFor(conn),
+    );
+  }
+
+  Widget _panelFor(DeckConnection conn) {
     final p = conn.perf;
     String deg(double? v) => v == null ? '—' : '${v.round()}°';
     return Container(

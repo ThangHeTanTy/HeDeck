@@ -28,6 +28,13 @@ class Store extends ChangeNotifier {
   static const _kStandby = 'ui.standby';
   static const _kLang = 'deck.lang';
   static const _kDark = 'deck.dark';
+  static const _kTheme = 'deck.theme';
+  static const _kLastDark = 'deck.theme.dark';
+  static const _kLastLight = 'deck.theme.light';
+  static const _kAccent = 'deck.accent';
+  static const _kFlatTiles = 'deck.flatTiles';
+  static const _kShowNames = 'deck.showNames';
+  static const _kHighRefresh = 'ui.highRefresh';
   static const _kMouseSpeed = 'deck.mouseSpeed';
   static const _kWolBroadcast = 'deck.wolBroadcast';
   static const _kRemoteHost = 'deck.remoteHost';
@@ -90,8 +97,30 @@ class Store extends ChangeNotifier {
   /// Ngôn ngữ giao diện.
   AppLang lang = AppLang.vi;
 
-  /// Chủ đề tối (mặc định, màu gốc của app) hay sáng.
-  bool dark = true;
+  /// Chủ đề đang dùng (xem DeckPalette.all) và màu nhấn: -1 là màu nhấn riêng
+  /// của chủ đề, còn lại là số thứ tự trong DeckPalette.accents.
+  String themeId = DeckPalette.dark.id;
+  int accent = -1;
+
+  /// Chủ đề tối hay sáng đã chọn gần nhất, cho nút trượt mặt trăng/mặt trời.
+  String _lastDark = DeckPalette.dark.id;
+  String _lastLight = DeckPalette.light.id;
+
+  /// Đang ở chủ đề tối. Suy ra từ [themeId]; vẫn lưu và sao lưu riêng để app
+  /// bản cũ đọc được.
+  bool get dark => DeckPalette.byId(themeId).isDark;
+
+  /// Đổi một trong các thứ này là phải dựng lại giao diện.
+  String get themeKey => '$themeId/$accent';
+
+  TileLook look = const TileLook();
+
+  /// Màn hình 90/120 Hz thì chạy hết tốc độ.
+  bool highRefresh = true;
+
+  /// Trang đang xem. Đổi chủ đề, ngôn ngữ dựng lại cả màn hình; nhớ ở đây để
+  /// vẫn đứng ở trang cũ. Không lưu lại.
+  int currentPage = 0;
 
   /// Tự đổi trang theo app đang dùng trên thiết bị.
   bool autoSwitch = true;
@@ -155,8 +184,18 @@ class Store extends ChangeNotifier {
             ? AppLang.vi
             : AppLang.en);
     L10n.current = lang;
-    dark = _prefs.getBool(_kDark) ?? true;
-    DeckColors.use(dark ? DeckPalette.dark : DeckPalette.light);
+    themeId = _prefs.getString(_kTheme) ??
+        ((_prefs.getBool(_kDark) ?? true) ? 'dark' : 'light');
+    _lastDark = _prefs.getString(_kLastDark) ?? DeckPalette.dark.id;
+    _lastLight = _prefs.getString(_kLastLight) ?? DeckPalette.light.id;
+    accent = _prefs.getInt(_kAccent) ?? -1;
+    _applyTheme();
+    look = TileLook(
+      flat: _prefs.getBool(_kFlatTiles) ?? false,
+      names: _prefs.getBool(_kShowNames) ?? true,
+    );
+    highRefresh = _prefs.getBool(_kHighRefresh) ?? true;
+    currentPage = 0;
     autoSwitch = _prefs.getBool(_kAutoSwitch) ?? true;
     topCollapsed = _prefs.getBool(_kTopCollapsed) ?? false;
     mediaCollapsed = _prefs.getBool(_kMediaCollapsed) ?? false;
@@ -340,6 +379,10 @@ class Store extends ChangeNotifier {
         'flipped': flippedTiles.toList(),
         'lang': lang.name,
         'dark': dark,
+        'theme': themeId,
+        'accent': accent,
+        'flatTiles': look.flat,
+        'showNames': look.names,
         'autoSwitch': autoSwitch,
         'mouseSpeed': mouseSpeed,
         'screenLevel': screenLevel,
@@ -367,10 +410,18 @@ class Store extends ChangeNotifier {
       lang = AppLang.fromCode(b['lang'] as String);
       L10n.current = lang;
     }
-    if (b['dark'] is bool) {
-      dark = b['dark'] as bool;
-      DeckColors.use(dark ? DeckPalette.dark : DeckPalette.light);
+    if (b['theme'] is String) {
+      themeId = DeckPalette.byId(b['theme'] as String).id;
+    } else if (b['dark'] is bool && b['dark'] != dark) {
+      // Bản sao của app cũ: chỉ biết sáng hay tối.
+      themeId = b['dark'] == true ? _lastDark : _lastLight;
     }
+    accent = (b['accent'] as num?)?.toInt() ?? accent;
+    look = TileLook(
+      flat: b['flatTiles'] is bool ? b['flatTiles'] as bool : look.flat,
+      names: b['showNames'] is bool ? b['showNames'] as bool : look.names,
+    );
+    _applyTheme();
     if (b['autoSwitch'] is bool) autoSwitch = b['autoSwitch'] as bool;
     final speed = (b['mouseSpeed'] as num?)?.toDouble();
     if (speed != null) mouseSpeed = speed;
@@ -378,7 +429,7 @@ class Store extends ChangeNotifier {
     await _prefs.setInt(_kRows, rows);
     await _prefs.setStringList(_kFlipped, flippedTiles.toList());
     await _prefs.setString(_kLang, lang.name);
-    await _prefs.setBool(_kDark, dark);
+    await _saveLook();
     await _prefs.setBool(_kAutoSwitch, autoSwitch);
     await _prefs.setDouble(_kMouseSpeed, mouseSpeed);
     await _prefs.setString(_kScreenLevel, screenLevel);
@@ -390,7 +441,13 @@ class Store extends ChangeNotifier {
   /// bên đó; đã nhận rồi thì thôi.
   Future<bool> applyPcLayout(Map<String, dynamic> data, int rev) async {
     if (rev <= pcRev) return false;
-    final ok = await restoreBackup(data);
+    // Trang đó chỉ sửa ô và trang. Phần còn lại trong gói là bản chụp lúc mở
+    // trang sửa: lấy theo thì chủ đề, ngôn ngữ vừa đổi trên điện thoại bị lùi.
+    final ok = await restoreBackup({
+      'pages': data['pages'],
+      'rows': data['rows'],
+      'flipped': data['flipped'],
+    });
     pcRev = rev;
     await _prefs.setInt(_kPcRev, rev);
     return ok;
@@ -611,15 +668,69 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Đổi chủ đề sáng/tối. Giao diện tự dựng lại theo `dark` (xem
+  void _applyTheme() {
+    final p = DeckPalette.byId(themeId);
+    themeId = p.id;
+    p.isDark ? _lastDark = p.id : _lastLight = p.id;
+    DeckColors.use(p.withAccent(accent));
+  }
+
+  Future<void> _saveLook() async {
+    await _prefs.setBool(_kDark, dark);
+    await _prefs.setString(_kTheme, themeId);
+    await _prefs.setString(_kLastDark, _lastDark);
+    await _prefs.setString(_kLastLight, _lastLight);
+    await _prefs.setInt(_kAccent, accent);
+    await _prefs.setBool(_kFlatTiles, look.flat);
+    await _prefs.setBool(_kShowNames, look.names);
+  }
+
+  /// Đổi chủ đề hoặc màu nhấn. Giao diện tự dựng lại theo [themeKey] (xem
   /// DeckApp và SplashScreen).
+  Future<void> setTheme({String? id, int? accent}) async {
+    themeId = id ?? themeId;
+    this.accent = accent ?? this.accent;
+    _applyTheme();
+    notifyListeners();
+    await _saveLook();
+  }
+
+  /// Nút trượt sáng/tối: về chủ đề sáng (hoặc tối) dùng gần nhất.
   Future<void> setDark(bool value) async {
     if (value == dark) return;
-    dark = value;
-    DeckColors.use(value ? DeckPalette.dark : DeckPalette.light);
-    await _prefs.setBool(_kDark, value);
-    notifyListeners();
+    await setTheme(id: value ? _lastDark : _lastLight);
   }
+
+  Future<void> setLook(TileLook value) async {
+    look = value;
+    notifyListeners();
+    await _saveLook();
+  }
+
+  Future<void> setHighRefresh(bool value) async {
+    highRefresh = value;
+    notifyListeners();
+    await _prefs.setBool(_kHighRefresh, value);
+  }
+
+  /// Đặt hình nền cho một trang, hoặc mọi trang nếu [index] là null.
+  Future<void> setWallpaper(int? index, String wallpaper, int dim) async {
+    for (var i = 0; i < pages.length; i++) {
+      if (index == null || index == i) {
+        pages[i] = pages[i].withWallpaper(wallpaper, dim);
+      }
+    }
+    await _persistPages();
+  }
+
+  /// Ảnh riêng đang được dùng ở bất cứ đâu, kể cả bố cục của máy tính khác.
+  Set<String> get allImageKeys => {
+        ...imageKeysOf(pages),
+        for (final pc in otherPcs)
+          for (final m in RegExp(r'img:([0-9a-f]{32})')
+              .allMatches('${pc.data[_kPages] ?? ''}'))
+            m.group(1)!,
+      };
 
   Future<void> setAutoSwitch(bool value) async {
     autoSwitch = value;

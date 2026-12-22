@@ -103,6 +103,15 @@ const MAX = 15;
 
 let ws, apps = {}, plugins = [], devices = [], device = "", data = null;
 let page = 0, path = [], selected = -1, dirty = false;
+// Ảnh riêng chọn trên điện thoại (icon "img:<mã>"): xin agent một lần rồi nhớ.
+const blobs = {};
+function customImage(icon){
+  if (!icon || !icon.startsWith("img:")) return "";
+  const key = icon.slice(4);
+  if (!/^[0-9a-f]{32}$/.test(key)) return "";
+  if (!(key in blobs)) { blobs[key] = ""; ws.send(JSON.stringify({t:"editor_blob", key})); }
+  return blobs[key] ? `<img src="data:image/png;base64,${blobs[key]}">` : "";
+}
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -137,6 +146,8 @@ function connect(){
     } else if (m.t === "editor_saved") {
       setDirty(false);
       toast(m.pushed ? "Đã lưu và gửi sang điện thoại." : "Đã lưu. Điện thoại nhận bố cục mới ở lần mở HeDeck sau.");
+    } else if (m.t === "editor_blob") {
+      blobs[m.key] = m.data; if (m.data && data) render();
     } else if (m.t === "editor_error" || m.t === "error") {
       toast(m.msg || "Có lỗi");
     }
@@ -181,7 +192,7 @@ function render(){
     if (t.kind === "empty") cell.innerHTML = '<span class="glyph">+</span>';
     else {
       const app = t.appId ? apps[t.appId] : null;
-      const icon = app && app.icon && !t.front.icon ? `<img src="data:image/png;base64,${app.icon}">` : `<span class="glyph" style="color:${SWATCH[t.front.accent||0]}">${GLYPH[t.kind]||"■"}</span>`;
+      const icon = customImage(t.front.icon) || (app && app.icon && !t.front.icon ? `<img src="data:image/png;base64,${app.icon}">` : `<span class="glyph" style="color:${SWATCH[t.front.accent||0]}">${GLYPH[t.kind]||"■"}</span>`);
       const cap = t.front.label || (app && app.name) || (t.kind === "macro" ? (t.front.keys||[]).join(" › ") : KINDS[t.kind]);
       cell.innerHTML = `<span class="kind">${esc(KINDS[t.kind]||t.kind)}</span>${icon}<span class="cap">${esc(cap)}</span>`;
     }

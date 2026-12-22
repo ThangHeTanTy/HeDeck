@@ -172,12 +172,26 @@ thư viện** trong màn hình sửa ô.
 Phía app còn một lớp bảo hiểm nữa: `widgets/app_icon.dart` quét kênh alpha của
 mỗi icon một lần để tìm vùng thật sự có nội dung, rồi chỉ vẽ đúng vùng đó cho
 lấp đầy ô. Nhờ vậy icon luôn nằm giữa, kể cả khi ảnh nhận được có nội dung kẹt
-ở một góc. Kết quả giải mã được nhớ lại nên chỉ tốn công một lần.
+ở một góc. Kết quả giải mã được nhớ lại (tối đa 72 icon, dùng lâu nhất thì bỏ)
+nên chỉ tốn công một lần. Cũng lần quét đó lấy ra **màu chủ đạo** của icon để
+nhuộm nhẹ ô.
 
-Kích thước vẽ ra là một sự cân bằng: icon **luôn chiếm ít nhất 82% ô**, và
-được phép lấp đầy 100% khi độ phân giải gốc đủ cao. App có icon 256px thật thì
-luôn đầy ô; app cũ chỉ có icon 32px thì dừng ở 82% cho đỡ vỡ. Icon nhỏ còn được
-làm nét bằng UnsharpMask sau khi phóng to.
+Icon nhỏ được làm nét bằng UnsharpMask sau khi phóng to.
+
+### Icon chỉ tải một lần
+
+Từ agent v13, danh mục chỉ mang **mã** của icon (`icon_key`, 16 ký tự đầu của
+SHA-1). App tìm mã đó trong kho riêng của máy (`services/platform/blob_store_*`:
+thư mục của app trên Android, IndexedDB trên web), còn thiếu thì mới xin bằng
+lệnh `icons`. Agent trả về gói nhị phân `HDI1`, mỗi gói khoảng 192 KB:
+
+```
+"HDI1" · [mã 16 byte · cỡ 4 byte big-endian · PNG] …
+```
+
+Trước đó mỗi lần nối lại đều gửi hết icon dạng base64 và giải mã lại từ đầu, bộ
+nhớ tăng dần theo số lần nối lại. App cũ không gửi `keys: true` thì agent vẫn
+trả icon theo kiểu cũ.
 
 `catalog.json` có số phiên bản. Đổi cách trích icon thì tăng `CATALOG_VERSION`
 trong `catalog.py`, agent thấy số cũ hơn sẽ tự quét lại lúc khởi động.
@@ -267,16 +281,42 @@ ngữ thì `SplashScreen` dựng lại màn hình chính bằng khoá mới
 (`KeyedSubtree(key: ValueKey(lang))`); kết nối tới agent nằm phía trên nên
 không bị ngắt.
 
-## Chủ đề sáng / tối
+## Chủ đề, hình nền, ảnh riêng
 
-`theme.dart` có hai `DeckPalette` (`dark` là màu gốc, `light` là bộ mới).
+`theme.dart` có bảy `DeckPalette` (`DeckPalette.all`), mỗi bộ có `id` để lưu.
 `DeckColors.xxx` là getter đọc bảng màu đang dùng, nên **không đặt được
-trong biểu thức `const`**. Store gọi `DeckColors.use()` lúc khởi động và khi
-đổi; `DeckApp` dựng lại `ThemeData` qua `Selector<Store, bool>`, và
-`SplashScreen` dựng lại màn hình chính bằng khoá `'$lang-$dark'`. Màu ô của
-bản sáng đo theo WCAG: icon từ 3,4:1, chữ từ 4,9:1 trên ô trắng. Nút trượt
-(`widgets/theme_switch.dart`) chạy hết hoạt ảnh rồi mới báo, vì đổi chủ đề
-dựng lại cả giao diện.
+trong biểu thức `const`**. Đổi chủ đề hay màu nhấn thì `store.themeKey` đổi,
+`DeckApp` dựng lại `ThemeData` và `SplashScreen` dựng lại màn hình chính theo
+khoá đó. Màu ô của bản sáng đo theo WCAG: icon từ 3,4:1, chữ từ 4,9:1 trên ô
+trắng. Nút trượt (`widgets/theme_switch.dart`) chạy hết hoạt ảnh rồi mới báo, vì
+đổi chủ đề dựng lại cả giao diện. Thêm chủ đề: thêm một `DeckPalette`, đưa vào
+`all`, đặt tên trong `themeName()` (`screens/appearance_screen.dart`).
+
+Hình nền nằm trong từng trang: `"wallpaper": "g:tên"` (dải màu, xem
+`widgets/wallpaper.dart`) hoặc `"img:mã"` (ảnh), kèm `wallDim` là phần trăm làm
+dịu. Icon riêng của ô cũng ghi `"icon": "img:mã"`, `params.imgFill` để phủ kín.
+
+**Mã ảnh là 32 ký tự đầu của SHA-256 nội dung**, nên bố cục chỉ mang tên, không
+mang ảnh. `ImageStore` tìm theo thứ tự: bộ nhớ → kho của máy → máy tính. Agent
+giữ bản sao trong `%USERPROFILE%\.hedeck\anh` (`agent/blobs.py`: tối đa 4 MB một
+ảnh, 400 ảnh, từ chối tên không đúng dạng mã, ghi xong tính lại mã để so).
+
+## Hiệu năng
+
+- **Không vẽ lại khi không có gì đổi.** Agent không gửi `status` giống hệt gói
+  trước (15 giây gửi nhắc lại một lần); app so theo nội dung rồi mới báo cho
+  giao diện. Mỗi ô nghe đúng phần trạng thái của mình (`widgets/live_tile.dart`,
+  `context.select`). Độ trễ và số đo là `ValueNotifier` riêng, không kéo cả màn
+  hình vẽ lại.
+- **Đổi cửa sổ là báo ngay.** `agent/win_events.py` đăng ký `SetWinEventHook`;
+  Windows gọi khi có cửa sổ mở, đóng, đổi tên hay ra trước. Có hook thì vòng lặp
+  1,5 giây chỉ còn là lưới an toàn; không đăng ký được thì vẫn chạy như cũ.
+- **Khung hình không nén lại.** `agent/ws_frames.py` giữ permessage-deflate cho
+  JSON nhưng gửi thẳng gói nhị phân: ảnh JPEG nén thêm không nhỏ đi mà mỗi khung
+  330 KB tốn khoảng 13 ms.
+- **90/120 Hz.** Nhiều máy để app Flutter chạy 60 Hz dù màn hình nhanh hơn.
+  Kênh `hedeck/display` xin chế độ cùng độ phân giải, tần số cao nhất. Màn hình
+  chờ trả lại tần số thường cho đỡ tốn pin.
 
 ## Giao thức
 
@@ -297,7 +337,7 @@ Các lần sau, ký bằng token đó:
 ← {"t":"auth_ok","host_name":"DESKTOP-A1B2C3"}
 ```
 
-Lệnh: `catalog`, `rescan`, `launch` (`app_id`, `toggle`), `close` (`app_id`),
+Lệnh: `catalog` (`keys`), `icons` (`keys`), `rescan`, `launch` (`app_id`, `toggle`), `close` (`app_id`),
 `macro` (`keys`), `media` (`action`), `ping`. Lệnh `close` gửi `WM_CLOSE` trước,
 chờ 3 giây, còn sống thì `terminate` rồi `kill`. Agent đẩy `status` mỗi 1,5 giây với danh sách app
 đang chạy và số cửa sổ của từng app.
@@ -608,9 +648,8 @@ Vẫn mở được, nhưng phần focus và trạng thái "đang chạy" có th
 
 ## Màn hình mở đầu
 
-Mở app: chú hề hiện lên giữa nền trắng, dừng một nhịp, rồi một vòng tròn màu
-nền deck lan từ tâm ra nuốt hết nền trắng, cuối cùng cả lớp mờ dần để lộ màn
-hình chính.
+Mở app: chú hề hiện lên giữa nền tối rồi mờ dần để lộ màn hình chính, cả thảy
+0,62 giây.
 
 **Màn hình chính được dựng sẵn ngay từ đầu**, nằm dưới lớp phủ. Không có bước
 chuyển màn hình nào cả.
@@ -628,8 +667,9 @@ Việc chọn hiện deck hay màn hình ghép cặp cũng do **một nơi duy n
 định — `store.isPaired` ở gốc app. Ghép cặp xong hay quên thiết bị đều chỉ cần
 đổi trạng thái đó, không màn hình nào tự đẩy màn hình khác nữa.
 
-Nền khởi động của Android cũng được đặt trắng (`android_patch/launch_background.xml`)
-để không bị nháy tối rồi sáng trong vài trăm mili giây trước khi Flutter kịp vẽ.
+Nền khởi động của Android (`android_patch/launch_background.xml`) đặt đúng màu
+`bootBackground` trong `splash_screen.dart`, nên không nháy màu trong vài trăm
+mili giây trước khi Flutter kịp vẽ. Đổi màu thì đổi cả hai chỗ.
 
 ## Logo
 
@@ -676,6 +716,9 @@ agent/
   kiem_tra_quet.py  chẩn đoán riêng phần quét danh mục
   win_control.py    mở app, focus/toggle cửa sổ, phím media, macro, trích icon
   catalog.py        quét Start Menu, Desktop, danh mục app
+  win_events.py     nghe Windows báo cửa sổ mở, đóng, ra trước
+  ws_frames.py      chỉ nén chữ, gửi thẳng khung hình
+  blobs.py          bản sao ảnh, GIF người dùng chọn
   launchers.py      tìm game từ Riot, Steam, Epic
   power.py          tắt/ngủ/khoá máy, đọc MAC cho Wake-on-LAN
   remote_input.py   touchpad, bàn phím ảo (SendInput)

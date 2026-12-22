@@ -257,6 +257,45 @@ def main():
     check("gói con trỏ riêng 9 byte",
           len(screen.cursor_packet(-1, 300, 2)) == 9)
 
+    # --- Tốc độ ------------------------------------------------------------
+    print("\n[Tốc độ]")
+    import win_events
+    clock = [0.0]
+    gate = win_events.Throttle(gap=0.05, clock=lambda: clock[0])
+    burst = [gate.ok(True), gate.ok(True), gate.ok(False)]
+    clock[0] = 0.06
+    burst.append(gate.ok(True))
+    check("sự kiện cửa sổ: bỏ thứ nằm trong cửa sổ, gom sự kiện dồn dập",
+          win_events.wanted(3, 100, 0, 0)
+          and not win_events.wanted(0x8002, 100, -4, 0)
+          and not win_events.wanted(0x8002, 100, 0, 2)
+          and not win_events.wanted(3, 0, 0, 0)
+          and win_events.is_urgent(3) and not win_events.is_urgent(0x8001)
+          and burst == [True, False, True, True])
+    check("trạng thái không đổi thì không gửi lại, vừa bấm xong thì luôn gửi",
+          "if not force and last == msg" in source
+          and "await self.send_status(force=True)" in source)
+    check("ảnh đã nén sẵn thì không nén thêm lần nữa",
+          "extensions=ws_frames.extensions()" in source
+          and "Opcode.BINARY" in (HERE / "ws_frames.py").read_text(encoding="utf-8"))
+    import blobs
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        store = blobs.Blobs(pathlib.Path(tmp) / "anh")
+        data = b"\x89PNG thu"
+        key = blobs.key_of(data)
+        store.put(key, data)
+        bad = 0
+        for k, d in ((key, b"khac"), ("../agent.json", data), ("", data),
+                     (key, b"")):
+            try:
+                store.put(k, d)
+            except ValueError:
+                bad += 1
+        check("kho ảnh riêng: đọc lại đúng, từ chối tên lạ và nội dung sai mã",
+              store.get(key) == data and store.has(key) and bad == 4
+              and store.get("../agent.json") is None)
+
     # --- Màn hình phụ ------------------------------------------------------
     print("\n[Màn hình phụ]")
     sys.path.insert(0, str(HERE))
@@ -374,7 +413,8 @@ def main():
           and not pl["errors"])
     for k in ("macro_record", "open_url", "text", "system", "system_watch",
               "obs_watch", "obs_config", "obs", "plugins", "plugin_run",
-              "plugin_state", "layout_save", "layout_list", "layout_load"):
+              "plugin_state", "layout_save", "layout_list", "layout_load",
+              "icons", "blob_put", "blob_get", "blob_have"):
         if f'if kind == "{k}"' not in source:
             check(f"agent nối lệnh {k}", False)
             break

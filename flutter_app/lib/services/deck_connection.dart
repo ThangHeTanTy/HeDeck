@@ -12,6 +12,9 @@ import '../models/deck.dart';
 import '../models/perf.dart';
 import 'device_identity.dart';
 import 'discovery.dart';
+import 'image_store.dart';
+import 'platform/blob_store_io.dart'
+    if (dart.library.js_interop) 'platform/blob_store_web.dart';
 import 'platform/socket_io.dart'
     if (dart.library.js_interop) 'platform/socket_web.dart';
 import 'wake_on_lan.dart';
@@ -294,6 +297,32 @@ class ObsState {
       );
 }
 
+/// Trạng thái một lệnh plugin: chữ hiện dưới ô, và ô có đang sáng không.
+class PluginState {
+  final String label;
+  final bool active;
+  const PluginState(this.label, this.active);
+
+  /// Agent gửi {"label": …, "active": …}. Nhận cả dạng chữ trơn cho chắc.
+  static PluginState? parse(Object? raw) {
+    if (raw is Map) {
+      return PluginState('${raw['label'] ?? ''}', raw['active'] == true);
+    }
+    if (raw == null || '$raw'.isEmpty) return null;
+    final text = '$raw';
+    final on = const {'on', 'true', '1', 'bật'}.contains(text.toLowerCase());
+    final off = const {'off', 'false', '0', 'tắt'}.contains(text.toLowerCase());
+    return PluginState(on || off ? '' : text, on);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginState && other.label == label && other.active == active;
+
+  @override
+  int get hashCode => Object.hash(label, active);
+}
+
 /// Một lệnh của plugin Python trên máy tính.
 class PluginAction {
   final String plugin, pluginName, id, label, icon;
@@ -365,7 +394,9 @@ class VddReply {
 
 /// Kênh liên lạc duy nhất tới agent trên thiết bị.
 class DeckConnection extends ChangeNotifier {
-  DeckConnection(this.identity);
+  DeckConnection(this.identity) {
+    images.fetch = _fetchImage;
+  }
 
   WebSocketChannel? _ch;
   StreamSubscription? _sub;
@@ -375,7 +406,11 @@ class DeckConnection extends ChangeNotifier {
 
   ConnState state = ConnState.offline;
   String? lastError;
-  int? latencyMs;
+
+  /// Độ trễ, đo 5 giây một lần. Tách khỏi notifyListeners: chỉ con số nhỏ ở
+  /// thanh trên đổi, không việc gì vẽ lại cả lưới ô.
+  final latency = ValueNotifier<int?>(null);
+  int? get latencyMs => latency.value;
   String hostName = '';
 
   /// Phiên bản agent báo lúc kết nối. 0 nghĩa là agent quá cũ, chưa biết
@@ -397,8 +432,15 @@ class DeckConnection extends ChangeNotifier {
   List<String> foregroundApps = const [];
   bool foregroundDesktop = false;
 
-  /// Lần đo hiệu năng mới nhất, khi tab Hiệu năng đang mở.
-  PerfSample? perf;
+  /// Lần đo hiệu năng mới nhất (mỗi giây một lần, khi có nơi cần). Tách khỏi
+  /// notifyListeners như bài đang phát.
+  final perfLive = ValueNotifier<PerfSample?>(null);
+  PerfSample? get perf => perfLive.value;
+  set perf(PerfSample? v) => perfLive.value = v;
+
+  /// Vài chục số đo gần nhất theo từng số liệu, cho đường biểu đồ nhỏ trên ô.
+  final Map<String, List<double>> perfHistory = {};
+  static const perfHistoryLength = 40;
   bool _perfWanted = false;
 
   /// Bài đang phát (màn hình chờ đang mở mới có). Tách riêng khỏi
@@ -426,8 +468,22 @@ class DeckConnection extends ChangeNotifier {
   final system = ValueNotifier<SystemState?>(null);
   final obs = ValueNotifier<ObsState?>(null);
 
-  /// Trạng thái từng lệnh plugin ("plugin|lệnh" → chữ hiện trên ô).
-  final pluginStates = ValueNotifier<Map<String, String>>(const {});
+  /// Trạng thái từng lệnh plugin, theo khoá "plugin|lệnh".
+  final pluginStates = ValueNotifier<Map<String, PluginState>>(const {});
+
+  /// Ảnh người dùng tự chọn cho ô và hình nền; máy tính giữ bản sao.
+  final images = ImageStore();
+  final Map<String, Completer<Uint8List?>> _blobReqs = {};
+
+  /// Agent từ bản này gửi icon theo mã và giữ bản sao ảnh riêng.
+  static const iconKeysAgentVersion = 13;
+  bool get hasIconKeys => agentVersion >= iconKeysAgentVersion;
+
+  /// Icon đã có trong bộ nhớ, theo mã.
+  final Map<String, Uint8List> _icons = {};
+
+  /// Gói trạng thái lần trước, để bỏ qua gói giống hệt mà khỏi phải đọc.
+  String? _lastStatus;
 
   /// Câu ngắn agent gửi để báo kết quả (đổi loa, lưu bố cục...) và lỗi
   /// không làm mất kết nối. Màn hình đang mở hiện thành snackbar.
@@ -638,6 +694,7 @@ class DeckConnection extends ChangeNotifier {
     _backoff = 1;
     _misses = 0;
     lastError = null;
+    unawaited(_loadCachedCatalog());
 
     // Thử địa chỉ đã lưu trước — gần như luôn đúng và nhanh hơn dò tìm.
     await _connectOnce();
@@ -659,6 +716,9 @@ class DeckConnection extends ChangeNotifier {
     agentVersion = 0;
     remoteHost = '';
     perf = null;
+    perfHistory.clear();
+    _icons.clear();
+    _lastStatus = null;
     wol = null;
     system.value = null;
     obs.value = null;
@@ -747,7 +807,127 @@ class DeckConnection extends ChangeNotifier {
     ch.sink.add(jsonEncode(msg));
   }
 
-  void requestCatalog() => _send({'t': 'catalog'});
+  void requestCatalog() => _send({'t': 'catalog', 'keys': true});
+
+  // ------------------------------------------------------- icon ứng dụng
+
+  void _setCatalog(List<RemoteApp> apps) {
+    catalog = [
+      for (final a in apps)
+        if (a.icon == null && _icons[a.iconKey] != null)
+          a.withIcon(_icons[a.iconKey]!)
+        else
+          a
+    ];
+    catalogById = {for (final a in catalog) a.id: a};
+    notifyListeners();
+  }
+
+  /// Mở app là thấy ngay tên và icon lần trước, chưa cần nối được máy tính.
+  Future<void> _loadCachedCatalog() async {
+    final device = _deviceId;
+    if (catalog.isNotEmpty || device.isEmpty) return;
+    final raw = await readBlob('catalog', device);
+    if (raw == null) return;
+    try {
+      final apps = [
+        for (final e in jsonDecode(utf8.decode(raw)) as List)
+          RemoteApp.fromJson((e as Map).cast<String, dynamic>())
+      ];
+      await _readIcons(apps);
+      // Trong lúc đọc, máy tính có thể đã gửi danh sách thật.
+      if (catalog.isEmpty && device == _deviceId) _setCatalog(apps);
+    } catch (_) {}
+  }
+
+  /// Đọc từ máy những icon đã tải lần trước.
+  Future<void> _readIcons(List<RemoteApp> apps) async {
+    final need = {
+      for (final a in apps)
+        if (a.iconKey.isNotEmpty && !_icons.containsKey(a.iconKey)) a.iconKey
+    };
+    await Future.wait([
+      for (final key in need)
+        readBlob('icons', key).then((b) {
+          if (b != null && b.isNotEmpty) _icons[key] = b;
+        })
+    ]);
+  }
+
+  Future<void> _onCatalog(List<RemoteApp> apps) async {
+    // Agent bản cũ gửi kèm icon: cất lại như icon tải theo mã.
+    for (final a in apps) {
+      final icon = a.icon;
+      if (icon != null && !_icons.containsKey(a.iconKey)) {
+        _icons[a.iconKey] = icon;
+        unawaited(writeBlob('icons', a.iconKey, icon));
+      }
+    }
+    _setCatalog(apps);
+    unawaited(writeBlob('catalog', _deviceId,
+        utf8.encode(jsonEncode([for (final a in apps) a.toCache()]))));
+
+    final keys = {
+      for (final a in apps)
+        if (a.iconKey.isNotEmpty) a.iconKey
+    };
+    if (keys.any((k) => !_icons.containsKey(k))) {
+      await _readIcons(apps);
+      _setCatalog(catalog);
+      final missing = keys.where((k) => !_icons.containsKey(k)).toList();
+      if (missing.isNotEmpty) _send({'t': 'icons', 'keys': missing});
+    }
+    _icons.removeWhere((k, _) => !keys.contains(k));
+    unawaited(pruneBlobs('icons', keys, 600));
+  }
+
+  /// Gói icon: "HDI1" rồi lần lượt [mã 16 ký tự][độ dài 4 byte][PNG].
+  void _onIconPacket(Uint8List bytes) {
+    final d = ByteData.sublistView(bytes);
+    var i = 4;
+    var changed = false;
+    while (i + 20 <= bytes.length) {
+      final key = String.fromCharCodes(bytes, i, i + 16);
+      final size = d.getUint32(i + 16);
+      i += 20;
+      if (i + size > bytes.length) break;
+      if (size > 0) {
+        final png =
+            Uint8List.fromList(Uint8List.sublistView(bytes, i, i + size));
+        _icons[key] = png;
+        unawaited(writeBlob('icons', key, png));
+        changed = true;
+      }
+      i += size;
+    }
+    if (changed) _setCatalog(catalog);
+  }
+
+  // -------------------------------------------------------- ảnh tự chọn
+
+  Future<Uint8List?> _fetchImage(String key) {
+    if (!isOnline || !hasIconKeys) return Future.value();
+    final req = _blobReqs[key] ??= Completer<Uint8List?>();
+    _send({'t': 'blob_get', 'key': key});
+    return req.future.timeout(const Duration(seconds: 20), onTimeout: () {
+      _blobReqs.remove(key);
+      return null;
+    });
+  }
+
+  /// Gửi lên máy tính những ảnh bố cục đang dùng mà bên đó chưa có.
+  void syncImages(Set<String> keys) {
+    if (!isOnline || !hasIconKeys || keys.isEmpty) return;
+    _send({'t': 'blob_have', 'keys': keys.toList()});
+  }
+
+  Future<void> _sendImages(List<String> keys) async {
+    for (final key in keys) {
+      final bytes = images.peek(key) ?? await readBlob('images', key);
+      if (bytes == null || !isOnline) continue;
+      _send({'t': 'blob_put', 'key': key, 'data': base64Encode(bytes)});
+    }
+  }
 
   /// Xin một khung hình màn hình. Gọi lại sau khi nhận được khung trước.
   /// [zoom] 1..4: agent cắt vùng quanh con trỏ, gửi ở độ phân giải gốc.
@@ -895,6 +1075,7 @@ class DeckConnection extends ChangeNotifier {
     _send({'t': 'close_window', 'app_id': appId, 'hwnd': hwnd});
     final old = statuses[appId];
     if (old == null) return;
+    _lastStatus = null; // vừa đoán trước: gói sau dù giống cũ vẫn phải đọc
     final left = old.wins.where((w) => w.hwnd != hwnd).toList();
     statuses[appId] = AppStatus(
       running: old.running,
@@ -1151,6 +1332,18 @@ class DeckConnection extends ChangeNotifier {
         cursor.value = (d.getInt16(4), d.getInt16(6), bytes[8]);
         return;
       }
+      final magic = String.fromCharCodes(bytes, 0, 4);
+      if (magic == 'HDI1') {
+        _onIconPacket(bytes);
+        return;
+      }
+      if (magic == 'HDB1' && bytes.length >= 36) {
+        final data = Uint8List.fromList(Uint8List.sublistView(bytes, 36));
+        _blobReqs
+            .remove(String.fromCharCodes(bytes, 4, 36))
+            ?.complete(data.isEmpty ? null : data);
+        return;
+      }
       final pkt = ScreenPacket.parse(bytes);
       if (pkt == null) return;
       _frameChain = _frameChain
@@ -1158,6 +1351,8 @@ class DeckConnection extends ChangeNotifier {
           .catchError((Object e) => debugPrint('HeDeck: lỗi khung hình ($e)'));
       return;
     }
+    // Máy tính báo lại trạng thái y như cũ: khỏi đọc, khỏi vẽ lại.
+    if (raw == _lastStatus) return;
     late final Map<String, dynamic> msg;
     try {
       msg = jsonDecode(raw) as Map<String, dynamic>;
@@ -1204,6 +1399,7 @@ class DeckConnection extends ChangeNotifier {
         }
         _announceRelay();
         _readBackup(msg);
+        images.retryMissing();
         break;
 
       case 'catalog_pending':
@@ -1218,16 +1414,20 @@ class DeckConnection extends ChangeNotifier {
         catalogPolls = 0;
         _catalogPoll?.cancel();
         _catalogPoll = null;
-        catalog = (msg['apps'] as List)
+        unawaited(_onCatalog((msg['apps'] as List)
             .map((e) => RemoteApp.fromJson(e as Map<String, dynamic>))
-            .toList();
-        catalogById = {for (final a in catalog) a.id: a};
-        notifyListeners();
+            .toList()));
+        break;
+
+      case 'blob_missing':
+        unawaited(_sendImages(
+            (msg['keys'] as List? ?? const []).whereType<String>().toList()));
         break;
 
       case 'volume':
         final id = msg['app_id'] as String?;
         if (id != null) {
+          _lastStatus = null;
           final old = statuses[id] ?? const AppStatus();
           statuses[id] = AppStatus(
             running: old.running,
@@ -1241,8 +1441,9 @@ class DeckConnection extends ChangeNotifier {
         break;
 
       case 'status':
+        _lastStatus = raw;
         final apps = (msg['apps'] as Map).cast<String, dynamic>();
-        statuses = {
+        final next = {
           for (final e in apps.entries)
             e.key: AppStatus(
               running: (e.value as Map)['running'] as bool? ?? false,
@@ -1255,16 +1456,26 @@ class DeckConnection extends ChangeNotifier {
                   .toList(),
             )
         };
+        var changed = !mapEquals(next, statuses);
+        statuses = next;
         final fg = msg['fg'];
         if (fg is Map) {
-          foregroundApps = (fg['apps'] as List? ?? const []).cast<String>();
-          foregroundDesktop = fg['desk'] as bool? ?? false;
+          final front = (fg['apps'] as List? ?? const []).cast<String>();
+          final desk = fg['desk'] as bool? ?? false;
+          changed = changed ||
+              desk != foregroundDesktop ||
+              !listEquals(front, foregroundApps);
+          foregroundApps = front;
+          foregroundDesktop = desk;
         }
         // Cửa sổ đã hiện ra thì thôi chờ: viền tím nhường chỗ cho viền xanh.
         for (final id in _pending.keys.toList()) {
-          if (statuses[id]?.running == true) _clearPending(id);
+          if (statuses[id]?.running == true) {
+            _clearPending(id);
+            changed = true;
+          }
         }
-        notifyListeners();
+        if (changed) notifyListeners();
         break;
 
       case 'now_playing':
@@ -1281,13 +1492,14 @@ class DeckConnection extends ChangeNotifier {
         break;
 
       case 'plugin_state':
-        final next = Map<String, String>.of(pluginStates.value);
+        final states = Map<String, PluginState>.of(pluginStates.value);
         for (final it in (msg['items'] as List? ?? const [])) {
           if (it is! Map) continue;
-          final st = it['state'];
-          next['${it['plugin']}|${it['action']}'] = st == null ? '' : '$st';
+          final key = '${it['plugin']}|${it['action']}';
+          final st = PluginState.parse(it['state']);
+          st == null ? states.remove(key) : states[key] = st;
         }
-        pluginStates.value = next;
+        if (!mapEquals(states, pluginStates.value)) pluginStates.value = states;
         break;
 
       case 'toast':
@@ -1310,9 +1522,10 @@ class DeckConnection extends ChangeNotifier {
         break;
 
       case 'perf':
-        perf = PerfSample.fromJson(msg);
-        onPerf?.call(perf!);
-        notifyListeners();
+        final sample = PerfSample.fromJson(msg);
+        _recordPerf(sample);
+        onPerf?.call(sample);
+        perf = sample;
         break;
 
       case 'running':
@@ -1358,8 +1571,7 @@ class DeckConnection extends ChangeNotifier {
       case 'pong':
         final sent = msg['ts'];
         if (sent is int) {
-          latencyMs = DateTime.now().millisecondsSinceEpoch - sent;
-          notifyListeners();
+          latency.value = DateTime.now().millisecondsSinceEpoch - sent;
         }
         break;
 
@@ -1413,6 +1625,22 @@ class DeckConnection extends ChangeNotifier {
     }
   }
 
+  void _recordPerf(PerfSample s) {
+    void push(String key, double? v) {
+      if (v == null) return;
+      final list = perfHistory.putIfAbsent(key, () => []);
+      list.add(v);
+      if (list.length > perfHistoryLength) list.removeAt(0);
+    }
+
+    push('cpuTemp', s.cpuTemp);
+    push('gpuTemp', s.gpuTemp);
+    push('fps', s.fps);
+    push('cpuLoad', s.cpuLoad);
+    push('gpuLoad', s.gpuLoad);
+    push('ram', s.ramPercent);
+  }
+
   void _readWol(dynamic raw) {
     if (raw is! Map) return;
     wol = WolInfo.fromJson(raw.cast<String, dynamic>());
@@ -1426,9 +1654,15 @@ class DeckConnection extends ChangeNotifier {
       req.completeError(StateError(t('Mất kết nối tới máy tính')));
     }
     _asks.clear();
-    latencyMs = null;
+    latency.value = null;
     screen.value = null;
     statuses = {};
+    _lastStatus = null;
+    perfHistory.clear();
+    for (final req in _blobReqs.values) {
+      req.complete(null);
+    }
+    _blobReqs.clear();
     for (final timer in _pending.values) {
       timer.cancel();
     }

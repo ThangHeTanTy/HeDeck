@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import '../l10n/l10n.dart';
 
 /// Một ô có thể là: trống, mở ứng dụng, gõ macro, điều khiển media, chỉnh
@@ -257,11 +259,22 @@ class DeckPage {
   /// Tự nhảy sang trang này khi về màn hình desktop.
   final bool autoDesktop;
 
+  /// Hình nền: rỗng (theo chủ đề), "g:tên" (dải màu có sẵn, xem
+  /// widgets/wallpaper.dart) hoặc "img:mã" (ảnh người dùng chọn).
+  final String wallpaper;
+
+  /// Làm tối hình nền bao nhiêu phần trăm để chữ và ô nổi lên.
+  final int wallDim;
+
+  static const defaultWallDim = 40;
+
   DeckPage({
     required this.name,
     List<DeckTile>? tiles,
     this.autoApps = const [],
     this.autoDesktop = false,
+    this.wallpaper = '',
+    this.wallDim = defaultWallDim,
   }) : tiles = List<DeckTile>.generate(
           maxSlots,
           (i) => (tiles != null && i < tiles.length) ? tiles[i] : DeckTile.empty,
@@ -269,19 +282,29 @@ class DeckPage {
 
   bool get hasAuto => autoApps.isNotEmpty || autoDesktop;
 
-  DeckPage _copy({String? name, List<DeckTile>? tiles,
-          List<String>? autoApps, bool? autoDesktop}) =>
+  DeckPage _copy(
+          {String? name,
+          List<DeckTile>? tiles,
+          List<String>? autoApps,
+          bool? autoDesktop,
+          String? wallpaper,
+          int? wallDim}) =>
       DeckPage(
         name: name ?? this.name,
         tiles: tiles ?? this.tiles,
         autoApps: autoApps ?? this.autoApps,
         autoDesktop: autoDesktop ?? this.autoDesktop,
+        wallpaper: wallpaper ?? this.wallpaper,
+        wallDim: wallDim ?? this.wallDim,
       );
 
   DeckPage rename(String newName) => _copy(name: newName);
 
   DeckPage withAuto(List<String> apps, bool desktop) =>
       _copy(autoApps: apps, autoDesktop: desktop);
+
+  DeckPage withWallpaper(String wallpaper, int dim) =>
+      _copy(wallpaper: wallpaper, wallDim: dim.clamp(0, 90));
 
   DeckPage withTile(int index, DeckTile tile) {
     final next = List<DeckTile>.from(tiles);
@@ -303,6 +326,8 @@ class DeckPage {
         'tiles': tiles.map((t) => t.toJson()).toList(),
         if (autoApps.isNotEmpty) 'autoApps': autoApps,
         if (autoDesktop) 'autoDesktop': true,
+        if (wallpaper.isNotEmpty) 'wallpaper': wallpaper,
+        if (wallpaper.isNotEmpty) 'wallDim': wallDim,
       };
 
   factory DeckPage.fromJson(Map<String, dynamic> j) => DeckPage(
@@ -312,6 +337,9 @@ class DeckPage {
             .toList(),
         autoApps: (j['autoApps'] as List? ?? const []).cast<String>(),
         autoDesktop: j['autoDesktop'] as bool? ?? false,
+        wallpaper: j['wallpaper'] as String? ?? '',
+        wallDim:
+            ((j['wallDim'] as num?)?.toInt() ?? defaultWallDim).clamp(0, 90),
       );
 
   static List<DeckPage> starter() => [
@@ -333,12 +361,41 @@ int firstOpenSlot(List<DeckTile> tiles, int capacity) {
   return -1;
 }
 
+/// Mã ảnh trong một giá trị "img:mã" (icon của ô, hình nền trang). Null nếu
+/// không phải ảnh người dùng chọn.
+String? imageKeyOf(String value) =>
+    value.startsWith('img:') ? value.substring(4) : null;
+
+/// Mọi ảnh người dùng chọn mà bố cục đang dùng.
+Set<String> imageKeysOf(Iterable<DeckPage> pages) {
+  final out = <String>{};
+  void add(String value) {
+    final key = imageKeyOf(value);
+    if (key != null) out.add(key);
+  }
+
+  void visit(DeckTile tile) {
+    add(tile.front.icon);
+    add(tile.back.icon);
+    tile.children.forEach(visit);
+  }
+
+  for (final page in pages) {
+    add(page.wallpaper);
+    page.tiles.forEach(visit);
+  }
+  return out;
+}
+
 /// Ứng dụng có trên thiết bị, do agent gửi về.
 class RemoteApp {
   final String id;
   final String name;
   final String exe;
   final Uint8List? icon;
+
+  /// Mã của icon, theo nội dung. Icon chưa tải về thì có mã mà chưa có [icon].
+  final String iconKey;
 
   /// Kích thước gốc thật của icon trên thiết bị, tính bằng pixel.
   final int iconNative;
@@ -348,8 +405,28 @@ class RemoteApp {
     required this.name,
     required this.exe,
     this.icon,
+    this.iconKey = '',
     this.iconNative = 0,
   });
+
+  RemoteApp withIcon(Uint8List bytes) => RemoteApp(
+        id: id,
+        name: name,
+        exe: exe,
+        icon: bytes,
+        iconKey: iconKey,
+        iconNative: iconNative,
+      );
+
+  /// Bản gọn để cất trên điện thoại: lần sau mở app là có tên và icon ngay,
+  /// chưa cần nối được máy tính.
+  Map<String, dynamic> toCache() => {
+        'id': id,
+        'name': name,
+        'exe': exe,
+        'icon_key': iconKey,
+        'icon_native': iconNative,
+      };
 
   factory RemoteApp.fromJson(Map<String, dynamic> j) {
     final raw = j['icon'] as String?;
@@ -358,9 +435,24 @@ class RemoteApp {
       name: j['name'] as String,
       exe: j['exe'] as String? ?? '',
       icon: (raw == null || raw.isEmpty) ? null : base64Decode(raw),
+      iconKey: j['icon_key'] as String? ?? iconKeyOf(raw),
       iconNative: j['icon_native'] as int? ?? 0,
     );
   }
+}
+
+/// Mã icon tự tính cho agent bản cũ (gửi thẳng icon, không gửi mã). Chỉ cần
+/// ổn định và khó trùng giữa vài trăm icon.
+String iconKeyOf(String? base64) {
+  if (base64 == null || base64.isEmpty) return '';
+  // Giữ trong 30 bit để bản web (số nguyên 53 bit) tính ra cùng kết quả.
+  var a = 17, b = 31;
+  for (var i = 0; i < base64.length; i++) {
+    final c = base64.codeUnitAt(i);
+    a = (a * 33 + c) & 0x3FFFFFFF;
+    b = (b * 131 + c) & 0x3FFFFFFF;
+  }
+  return 'x${base64.length}-$a-$b';
 }
 
 /// Một cửa sổ của app trên thiết bị. Agent chỉ gửi danh sách này khi app có
@@ -373,6 +465,16 @@ class RemoteWindow {
   final bool active;
 
   const RemoteWindow(this.hwnd, this.title, {this.active = false});
+
+  @override
+  bool operator ==(Object other) =>
+      other is RemoteWindow &&
+      other.hwnd == hwnd &&
+      other.title == title &&
+      other.active == active;
+
+  @override
+  int get hashCode => Object.hash(hwnd, title, active);
 
   factory RemoteWindow.fromJson(Map<String, dynamic> j) => RemoteWindow(
         (j['h'] as num).toInt(),
@@ -399,6 +501,20 @@ class AppStatus {
     this.muted = false,
     this.wins = const [],
   });
+
+  // So theo nội dung: máy tính báo lại y như cũ thì ô không phải vẽ lại.
+  @override
+  bool operator ==(Object other) =>
+      other is AppStatus &&
+      other.running == running &&
+      other.windows == windows &&
+      other.volume == volume &&
+      other.muted == muted &&
+      listEquals(other.wins, wins);
+
+  @override
+  int get hashCode =>
+      Object.hash(running, windows, volume, muted, Object.hashAll(wins));
 }
 
 /// Chương trình đang mở trên thiết bị, cho mục "Thêm từ cửa sổ đang mở".
@@ -414,6 +530,7 @@ class RunningProgram {
   /// Đã có trong danh sách ứng dụng thì là id của nó.
   final String? appId;
   final Uint8List? icon;
+  final String iconKey;
   final int iconNative;
 
   RunningProgram({
@@ -424,6 +541,7 @@ class RunningProgram {
     this.title = '',
     this.appId,
     this.icon,
+    this.iconKey = '',
     this.iconNative = 0,
   });
 
@@ -437,6 +555,7 @@ class RunningProgram {
       title: j['title'] as String? ?? '',
       appId: j['app_id'] as String?,
       icon: (raw == null || raw.isEmpty) ? null : base64Decode(raw),
+      iconKey: iconKeyOf(raw),
       iconNative: (j['icon_native'] as num?)?.toInt() ?? 0,
     );
   }

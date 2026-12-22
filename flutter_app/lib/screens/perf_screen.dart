@@ -77,8 +77,13 @@ class _PerfScreenState extends State<PerfScreen> {
   @override
   Widget build(BuildContext context) {
     final conn = context.watch<DeckConnection>();
-    final s = conn.perf;
+    return ValueListenableBuilder<PerfSample?>(
+      valueListenable: conn.perfLive,
+      builder: (context, s, _) => _screen(conn, s),
+    );
+  }
 
+  Widget _screen(DeckConnection conn, PerfSample? s) {
     final Widget body;
     if (!conn.isOnline) {
       body = _Center(t('Chưa kết nối tới thiết bị'));

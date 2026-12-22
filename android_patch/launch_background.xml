@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Nền hiện ra trong vài trăm mili giây trước khi Flutter kịp vẽ.
-  Để trắng cho khớp với màn hình mở đầu, tránh nháy tối rồi sáng.
+  Cùng màu với màn hình mở đầu (bootBackground trong splash_screen.dart), để
+  mở app không nháy trắng.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@android:color/white" />
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#0F1218" />
+        </shape>
+    </item>
 </layer-list>

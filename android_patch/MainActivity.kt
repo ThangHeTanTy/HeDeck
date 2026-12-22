@@ -6,11 +6,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Activity
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
@@ -29,6 +35,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -40,6 +48,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import javax.crypto.Mac
@@ -184,6 +193,34 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // Kenh hedeck/media: thu muc rieng de luu icon, anh; va trinh chon anh
+        // cua Android (khong can quyen doc bo nho).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hedeck/media")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "filesDir" -> result.success(filesDir.absolutePath)
+                    "pickImage" -> pickImage(
+                        call.argument<Int>("maxSide") ?: 1024,
+                        call.argument<Boolean>("keepGif") ?: false, result)
+                    else -> result.notImplemented()
+                }
+            }
+
+        // Kenh hedeck/display: chay man hinh o tan so quet cao nhat.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hedeck/display")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "highRefresh") {
+                    result.success(try {
+                        setHighRefresh(call.arguments as? Boolean ?: false)
+                    } catch (e: Exception) {
+                        Log.w("HeDeck", "khong doi duoc tan so quet: $e")
+                        0.0
+                    })
+                } else {
+                    result.notImplemented()
+                }
+            }
+
         // Kenh hedeck/relay: bat/tat tram bat may chay ngam (WakeRelayService).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hedeck/relay")
             .setMethodCallHandler { call, result ->
@@ -231,6 +268,134 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    // Xin che do man hinh cung do phan giai, tan so quet cao nhat. Khong xin
+    // thi nhieu may de app Flutter chay 60 Hz du man hinh la 120 Hz.
+    private fun setHighRefresh(high: Boolean): Double {
+        @Suppress("DEPRECATION")
+        val screen = (if (Build.VERSION.SDK_INT >= 30) display
+            else windowManager.defaultDisplay) ?: return 0.0
+        val now = screen.mode
+        val best = screen.supportedModes
+            .filter {
+                it.physicalWidth == now.physicalWidth &&
+                    it.physicalHeight == now.physicalHeight
+            }
+            .maxByOrNull { it.refreshRate } ?: return 0.0
+        val attrs = window.attributes
+        // 0: tra lai cho Android tu quyet.
+        attrs.preferredDisplayModeId = if (high) best.modeId else 0
+        window.attributes = attrs
+        return best.refreshRate.toDouble()
+    }
+
+    private var pickResult: MethodChannel.Result? = null
+    private var pickMaxSide = 1024
+    private var pickKeepGif = false
+
+    private fun pickImage(maxSide: Int, keepGif: Boolean, result: MethodChannel.Result) {
+        pickResult?.success(null)   // lan truoc con treo (hiem): coi nhu bo qua
+        pickResult = result
+        pickMaxSide = maxSide
+        pickKeepGif = keepGif
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(Intent.ACTION_GET_CONTENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*"),
+                PICK_IMAGE)
+        } catch (e: Exception) {
+            pickResult = null
+            result.error("pick", e.message, null)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != PICK_IMAGE) {
+            @Suppress("DEPRECATION")
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val result = pickResult ?: return
+        pickResult = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        val maxSide = pickMaxSide
+        val keepGif = pickKeepGif
+        // Anh chup vai chuc MB pixel: giai ma o luong khac, giao dien khong khung.
+        Thread {
+            try {
+                val out = readImage(uri, maxSide, keepGif)
+                runOnUiThread { result.success(out) }
+            } catch (e: Throwable) {    // ca OutOfMemoryError
+                Log.w("HeDeck", "khong doc duoc anh: $e")
+                runOnUiThread { result.error("image", e.message, null) }
+            }
+        }.start()
+    }
+
+    private fun readImage(uri: Uri, maxSide: Int, keepGif: Boolean): ByteArray {
+        val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("khong mo duoc anh")
+        val isGif = raw.size > 6 && String(raw, 0, 4, Charsets.US_ASCII) == "GIF8"
+        // Anh dong giu nguyen (gioi han 4 MB, trung voi agent/blobs.py). Lon
+        // hon thi lay khung dau thanh anh tinh.
+        if (isGif && keepGif && raw.size <= 4 * 1024 * 1024) return raw
+
+        val bmp = if (Build.VERSION.SDK_INT >= 28) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(raw))) {
+                    decoder, info, _ ->
+                val w = info.size.width
+                val h = info.size.height
+                val scale = minOf(1f, maxSide.toFloat() / maxOf(w, h))
+                decoder.setTargetSize(
+                    maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            decodeOld(raw, maxSide)
+        }
+        val out = ByteArrayOutputStream()
+        // Icon co the trong suot: PNG. Hinh nen thi JPEG cho nhe.
+        if (maxSide <= 512) bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        else bmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    // Android 7-8: tu thu nho va tu xoay theo EXIF.
+    private fun decodeOld(raw: ByteArray, maxSide: Int): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        val opts = BitmapFactory.Options()
+        opts.inSampleSize = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (opts.inSampleSize * 2) >= maxSide) {
+            opts.inSampleSize *= 2
+        }
+        val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
+            ?: throw IllegalStateException("khong phai anh")
+        val turn = when (ExifInterface(ByteArrayInputStream(raw)).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(bmp.width, bmp.height))
+        val m = Matrix()
+        m.postScale(scale, scale)
+        m.postRotate(turn)
+        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+    }
+
+    private companion object {
+        const val PICK_IMAGE = 41
     }
 
     // Android 13+: phai xin quyen moi hien duoc thong bao "tram dang chay".

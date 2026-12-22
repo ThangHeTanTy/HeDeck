@@ -30,8 +30,18 @@ class LiveFace {
   /// Ảnh phủ cả ô (ảnh bìa bài đang phát).
   final Uint8List? image;
 
-  /// Thanh tiến độ mỏng ở đáy ô (hẹn giờ), 0..1.
+  /// Thanh tiến độ mỏng ở đáy ô (độ sáng), 0..1.
   final double? progress;
+
+  /// Vòng cung quanh [big] (nhiệt độ, tải, thời gian còn lại), 0..1.
+  final double? gauge;
+
+  /// Vài chục số đo gần nhất, vẽ thành đường nhỏ.
+  final List<double>? history;
+
+  /// Tên bài và ca sĩ, cho ô nhạc rộng.
+  final String? title;
+  final String? subtitle;
 
   /// Mờ đi: chưa có dữ liệu (OBS chưa mở, máy tính cũ...).
   final bool dim;
@@ -44,6 +54,10 @@ class LiveFace {
     this.icon,
     this.image,
     this.progress,
+    this.gauge,
+    this.history,
+    this.title,
+    this.subtitle,
     this.dim = false,
   });
 }
@@ -209,8 +223,30 @@ String? statValue(String stat, PerfSample? p) {
   };
 }
 
-/// Màu cảnh báo theo nhiệt độ: xanh < 70°, vàng < 85°, đỏ từ 85°.
+/// Phần trăm của vòng đo: độ C tính trên 100°, tải và RAM là phần trăm sẵn.
+/// FPS không có mức tối đa nên không có vòng.
+double? statGauge(String stat, PerfSample? p) {
+  final v = switch (stat) {
+    'cpuTemp' => p?.cpuTemp,
+    'gpuTemp' => p?.gpuTemp,
+    'cpuLoad' => p?.cpuLoad,
+    'gpuLoad' => p?.gpuLoad,
+    'ram' => p?.ramPercent,
+    _ => null,
+  };
+  return v == null ? null : (v / 100).clamp(0.0, 1.0);
+}
+
+/// Màu cảnh báo. Nhiệt độ: xanh < 70°, vàng < 85°, đỏ từ 85°. Tải và RAM: chỉ
+/// đổi màu khi gần hết (vàng từ 90%), bình thường theo màu của ô.
 Color? statColor(String stat, PerfSample? p) {
+  final load = switch (stat) {
+    'cpuLoad' => p?.cpuLoad,
+    'gpuLoad' => p?.gpuLoad,
+    'ram' => p?.ramPercent,
+    _ => null,
+  };
+  if (load != null) return load >= 90 ? DeckColors.warn : null;
   final v = switch (stat) {
     'cpuTemp' => p?.cpuTemp,
     'gpuTemp' => p?.gpuTemp,
@@ -237,6 +273,8 @@ LiveFace? liveFaceOf(
       return LiveFace(
         image: np.art,
         caption: np.artist.isEmpty ? np.title : '${np.title} · ${np.artist}',
+        title: np.title,
+        subtitle: np.artist,
         active: np.playing,
         color: DeckColors.live,
         icon: np.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -323,6 +361,8 @@ LiveFace? liveFaceOf(
       return LiveFace(
         big: v ?? '—',
         dim: v == null,
+        gauge: stat == 'fps' ? null : statGauge(stat, conn.perf) ?? 0,
+        history: conn.perfHistory[stat],
         color: statColor(stat, conn.perf),
         caption: tile.front.label.isEmpty ? statLabels[stat] : null,
       );
@@ -330,7 +370,7 @@ LiveFace? liveFaceOf(
     case TileKind.timer:
       final run = timers.of(key);
       final total = tile.intParam('seconds', 1500);
-      if (run == null) return LiveFace(big: clock(total), progress: 0);
+      if (run == null) return LiveFace(big: clock(total), gauge: 1);
       final left = run.left(DateTime.now());
       final phaseName = run.pomodoro
           ? (run.phase == 1 ? t('Nghỉ') : t('Làm · lượt {0}', [run.rounds + 1]))
@@ -344,17 +384,16 @@ LiveFace? liveFaceOf(
         caption: run.running
             ? phaseName
             : (run.done ? t('Chạm để chạy lại') : t('Tạm dừng · giữ để đặt lại')),
-        progress: 1 - left / run.phaseTotal,
+        gauge: run.done ? 1 : left / run.phaseTotal,
       );
 
     case TileKind.plugin:
       final st =
           conn.pluginStates.value['${tile.param('plugin')}|${tile.param('action')}'];
-      if (st == null || st.isEmpty) return null;
-      final on = const {'on', 'true', '1', 'bật'}.contains(st.toLowerCase());
+      if (st == null) return null;
       return LiveFace(
-        caption: on || st.toLowerCase() == 'off' ? null : st,
-        active: on,
+        caption: st.label.isEmpty ? null : st.label,
+        active: st.active,
         color: DeckColors.live,
       );
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../l10n/l10n.dart';
+import '../models/deck.dart';
 import 'deck_connection.dart';
 import 'store.dart';
 
@@ -21,6 +22,8 @@ void attachBackupSync(Store store, DeckConnection conn) {
     if (text == lastSent) return;
     lastSent = text;
     conn.sendBackup(data);
+    // Ảnh riêng mà bố cục vừa gửi đang dùng: máy tính thiếu thì gửi bù.
+    conn.syncImages(imageKeysOf(store.pages));
   }
 
   store.addListener(() {
@@ -41,6 +44,7 @@ void attachBackupSync(Store store, DeckConnection conn) {
       // Sửa lúc mất kết nối thì giờ mới gửi được.
       push();
     }
+    conn.syncImages(imageKeysOf(store.pages));
   };
 
   conn.onLayoutPush = (data, rev) async {
