@@ -34,7 +34,7 @@ nhạc, âm lượng riêng từng ứng dụng, và các ô macro gõ tổ hợ
 | **Tự đổi trang** | Như Stream Deck: vào Liên Minh thì deck tự sang trang Game, về desktop thì về trang Làm việc. |
 | **Touchpad và bàn phím** | Điều khiển chuột, cuộn, kéo thả và gõ chữ tiếng Việt từ xa. |
 | **Màn hình phụ** | Điện thoại hiện một cửa sổ (Discord, OBS, Spotify…) hoặc một màn hình của máy tính, chạm thẳng lên hình để điều khiển. Cài thêm màn hình ảo thì thành màn hình mở rộng thật: kéo cửa sổ sang. Xem [MAN_HINH_PHU.md](docs/MAN_HINH_PHU.md). |
-| **Sáng / tối** | Nút trượt mặt trời / mặt trăng trong bánh răng. Chủ đề sáng có bộ màu ô riêng, đủ tương phản trên nền trắng. |
+| **Giao diện** | Bảy chủ đề (có nền đen tuyền cho màn OLED), tự chọn màu nhấn, hình nền riêng cho từng trang, dùng ảnh hoặc GIF của bạn làm icon. |
 | **Dùng từ xa qua Internet** | Ở ngoài vẫn điều khiển được máy ở nhà qua Tailscale (mã hoá, không mở cổng router), xem màn hình máy tính ngay trong touchpad, và bật máy đang tắt nhờ điện thoại deck ở nhà làm trạm. Xem [TU_XA.md](docs/TU_XA.md). |
 | **iPhone, iPad, trình duyệt** | Agent phục vụ sẵn bản web: quét mã QR trên cửa sổ agent là dùng được trên iPhone/iPad, không cần cài, không cần tài khoản Apple. Xem [CAI_DAT.md](docs/CAI_DAT.md#iphone-ipad--bản-web). |
 | **Tiếng Việt / English** | Đổi ngôn ngữ trong bánh răng (hoặc nút 🌐 ở màn hình ghép cặp). Lần đầu tự theo ngôn ngữ của điện thoại. |
@@ -230,12 +230,23 @@ Bấm ✎ để sửa: **giữ và kéo** một ô để đổi chỗ, thả lê
 sang trang khác. Lỡ xoá ô hay xoá trang thì bấm **Hoàn tác** ngay trên thông báo.
 Thích dùng chuột thì mở cửa sổ HeDeck trên máy tính → **Sửa bố cục**.
 
-### Giao diện sáng / tối
+### Giao diện: chủ đề, hình nền, kiểu ô
 
-Bánh răng → **Giao diện**: kéo hoặc bấm nút trượt. Bật là chủ đề tối (mặt
-trăng), tắt là chủ đề sáng (mặt trời). Mặc định là tối, như trước. Chủ đề
-sáng dùng tám màu ô đậm hơn cùng tông — màu của bản tối chỉ đạt khoảng 2,1:1
-trên nền trắng, icon sẽ nhạt nhoà.
+Bánh răng → **Giao diện**. Nút trượt mặt trăng / mặt trời đổi nhanh giữa tối và
+sáng; bấm vào chữ *Giao diện* để mở trang tuỳ chỉnh:
+
+- **Chủ đề**: Đá xám (mặc định), Đen tuyền (màn OLED tắt hẳn điểm ảnh, đỡ tốn
+  pin), Xanh đêm, Tím mận, Rừng đêm, Sáng, Kem ấm. Nút trượt nhớ chủ đề bạn
+  chọn gần nhất cho mỗi bên tối / sáng.
+- **Màu nhấn**: theo chủ đề, hoặc tự chọn một trong tám màu.
+- **Ô**: nổi khối hoặc phẳng; luôn hiện tên ứng dụng hay chỉ icon.
+- **Hình nền** của trang đang mở: tám dải màu có sẵn hoặc ảnh trong điện thoại,
+  kèm thanh *Làm dịu hình nền* để chữ dễ đọc.
+- **Chạy 90/120 Hz** nếu màn hình có (chỉ bản Android).
+
+**Ảnh hoặc GIF làm icon**: sửa ô → *Dùng ảnh hoặc GIF của bạn*, bật *Phủ kín cả
+ô* nếu muốn ảnh tràn hết ô. Ảnh lưu trên điện thoại và có bản sao trên máy
+tính, nên cài lại app hay ghép thêm điện thoại vẫn còn. GIF tối đa 4 MB.
 
 ### Ngôn ngữ
 

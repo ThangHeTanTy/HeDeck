@@ -4,6 +4,7 @@
 //     flutter test
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,9 +13,14 @@ import 'package:hedeck/models/perf.dart';
 import 'package:hedeck/models/templates.dart';
 import 'package:hedeck/services/deck_connection.dart';
 import 'package:hedeck/services/device_identity.dart';
+import 'package:hedeck/services/image_store.dart';
 import 'package:hedeck/services/live_tiles.dart';
 import 'package:hedeck/services/store.dart';
+import 'package:hedeck/theme.dart';
+import 'package:hedeck/widgets/app_icon.dart';
 import 'package:hedeck/widgets/deck_grid.dart';
+import 'package:hedeck/widgets/deck_tile_view.dart';
+import 'package:hedeck/widgets/expand_route.dart';
 import 'package:hedeck/widgets/live_tile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -218,14 +224,62 @@ void main() {
       expect(store.pages[1].name, 'Giải trí');
     });
 
+    test('chủ đề, màu nhấn, hình nền: sao lưu rồi khôi phục giữ nguyên',
+        () async {
+      final key = 'a' * 32;
+      await store.setTheme(id: 'oled', accent: 3);
+      await store.setWallpaper(1, 'img:$key', 55);
+      await store.setLook(const TileLook(flat: true, names: false));
+      final saved =
+          jsonDecode(jsonEncode(store.backupData())) as Map<String, dynamic>;
+
+      SharedPreferences.setMockInitialValues({});
+      final other = Store();
+      await other.load();
+      expect(other.themeId, 'dark');
+      expect(other.look.names, isTrue);
+      expect(await other.restoreBackup(saved), isTrue);
+      expect(other.themeId, 'oled');
+      expect(other.accent, 3);
+      expect(other.look.flat, isTrue);
+      expect(other.look.names, isFalse);
+      expect(other.pages[1].wallpaper, 'img:$key');
+      expect(other.pages[1].wallDim, 55);
+      expect(other.pages[0].wallpaper, isEmpty);
+      expect(other.allImageKeys, {key});
+    });
+
+    test('bật tắt sáng/tối nhớ chủ đề đã chọn cho mỗi bên', () async {
+      await store.setTheme(id: 'plum');
+      await store.setDark(false);
+      expect(store.dark, isFalse);
+      await store.setTheme(id: 'cream');
+      await store.setDark(true);
+      expect(store.themeId, 'plum');
+      await store.setDark(false);
+      expect(store.themeId, 'cream');
+      await store.setDark(true);
+      await store.setTheme(id: 'dark');
+    });
+
+    test('hình nền cho mọi trang cùng lúc', () async {
+      await store.setWallpaper(null, 'g:ocean', 20);
+      expect(store.pages.map((p) => p.wallpaper).toSet(), {'g:ocean'});
+    });
+
     test('bố cục sửa trên máy tính: chỉ nhận bản mới hơn', () async {
       final data = {
         'pages': [
           DeckPage(name: 'Từ PC', tiles: [tile('pc')]).toJson()
         ],
         'rows': 3,
+        'theme': 'light',
+        'accent': 5,
       };
+      await store.setTheme(id: 'oled', accent: 2);
       expect(await store.applyPcLayout(data, 2), isTrue);
+      expect(store.themeId, 'oled'); // sửa ô trên máy tính không đổi chủ đề
+      expect(store.accent, 2);
       expect(store.pages.single.name, 'Từ PC');
       expect(store.rows, 3);
       expect(store.pcRev, 2);
@@ -341,6 +395,54 @@ void main() {
       expect(statValue('gpuTemp', conn.perf), '—');
     });
 
+    test('vòng tiến độ: đầy theo số đo, đổi màu khi nóng', () {
+      PerfSample at(num temp, num load) => PerfSample.fromJson({
+            'cpu': {'temp': temp, 'load': load},
+          });
+      final cool = at(50, 20), hot = at(96, 95);
+      final a = statGauge('cpuTemp', cool)!, b = statGauge('cpuTemp', hot)!;
+      expect(a, inInclusiveRange(0, 1));
+      expect(b, inInclusiveRange(0, 1));
+      expect(b, greaterThan(a));
+      expect(statColor('cpuTemp', hot), isNot(statColor('cpuTemp', cool)));
+      expect(statColor('cpuLoad', hot), isNot(statColor('cpuLoad', cool)));
+      expect(statGauge('gpuTemp', cool), isNull);
+    });
+
+    test('ô plugin: hiện chữ và sáng khi bật, không hiện nguyên gói tin', () {
+      expect(PluginState.parse({'label': '21°C', 'active': true}),
+          const PluginState('21°C', true));
+      expect(PluginState.parse('on'), const PluginState('', true));
+      expect(PluginState.parse('tắt'), const PluginState('', false));
+      expect(PluginState.parse('Phòng khách'),
+          const PluginState('Phòng khách', false));
+      expect(PluginState.parse(null), isNull);
+
+      final conn = DeckConnection(DeviceIdentity());
+      final timers = TileTimers();
+      const plugin = DeckTile(
+          kind: TileKind.plugin,
+          params: {'plugin': 'phong', 'action': 'nhiet'});
+      conn.pluginStates.value = {
+        'phong|nhiet': PluginState.parse({'label': '21°C', 'active': true})!
+      };
+      final f = liveFaceOf(plugin, key: 'k', conn: conn, timers: timers)!;
+      expect(f.caption, '21°C');
+      expect(f.active, isTrue);
+      timers.dispose();
+    });
+
+    test('trạng thái app giống hệt thì coi là bằng nhau (khỏi vẽ lại)', () {
+      AppStatus read({bool active = false}) =>
+          AppStatus(running: true, windows: 2, wins: [
+            RemoteWindow.fromJson({'h': 1, 't': 'A', 'a': active}),
+            RemoteWindow.fromJson(const {'h': 2, 't': 'B', 'a': false}),
+          ]);
+      expect(read(), read());
+      expect(read().hashCode, read().hashCode);
+      expect(read(active: true), isNot(read()));
+    });
+
     test('ô mic theo trạng thái thật, ô OBS báo LIVE và thời gian', () {
       final conn = DeckConnection(DeviceIdentity());
       final timers = TileTimers();
@@ -404,6 +506,129 @@ void main() {
       expect(identical(a.art, b.art), isTrue);
       expect(NowPlaying.fromJson({'title': 'z'}).art, isNull);
     });
+  });
+
+  group('icon và ảnh', () {
+    Uint8List fill(List<List<int>> colors) => Uint8List.fromList([
+          for (var i = 0; i < 1200; i++) ...colors[i % colors.length],
+        ]);
+
+    test('màu chủ đạo: lấy màu tươi, bỏ qua trắng đen và chỗ trong suốt', () {
+      final c = dominantColor(fill([
+        [255, 255, 255, 255],
+        [20, 60, 230, 255],
+        [0, 0, 0, 255],
+        [250, 20, 20, 0],
+      ]))!;
+      expect(c.b, greaterThan(c.r));
+      expect(c.b, greaterThan(c.g));
+      expect(
+          dominantColor(fill([
+            [240, 240, 240, 255],
+            [15, 15, 15, 255],
+          ])),
+          isNull);
+    });
+
+    test('agent bản cũ gửi thẳng icon: app tự tính mã, cùng ảnh cùng mã', () {
+      expect(iconKeyOf(null), '');
+      expect(iconKeyOf('iVBORw0KGgo='), iconKeyOf('iVBORw0KGgo='));
+      expect(iconKeyOf('iVBORw0KGgo='), isNot(iconKeyOf('iVBORw0KGgp=')));
+    });
+
+    test('mã ảnh tự chọn khớp cách tính của agent', () {
+      final key = ImageStore.keyOf(Uint8List.fromList(utf8.encode('hedeck')));
+      expect(ImageStore.isKey(key), isTrue);
+      // hashlib.sha256(b"hedeck").hexdigest()[:32]
+      expect(key, '7a27778885fe076be8249956cc814872');
+      expect(ImageStore.isKey('../../etc/passwd'), isFalse);
+      expect(imageKeyOf('img:$key'), key);
+      expect(imageKeyOf('image'), isNull);
+    });
+  });
+
+  testWidgets('ô app nhiều cửa sổ: chạm số chọn cửa sổ, chạm icon mở app',
+      (tester) async {
+    for (final size in const [Size(150, 126), Size(150, 80), Size(76, 90)]) {
+      final picked = <int>[];
+      var taps = 0;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox.fromSize(
+              size: size,
+              child: DeckTileView(
+                key: ValueKey(size),
+                tile: const DeckTile(kind: TileKind.app, appId: 'a'),
+                app: app('a', 'a.exe'),
+                look: const TileLook(),
+                status: const AppStatus(running: true, windows: 2, wins: [
+                  RemoteWindow(11, 'Một', active: true),
+                  RemoteWindow(22, 'Hai'),
+                ]),
+                onTap: () => taps++,
+                onEdit: () {},
+                onForceClose: () {},
+                onPickWindow: (w) => picked.add(w.hwnd),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('1'), findsOneWidget, reason: '$size');
+      expect(find.text('2'), findsOneWidget, reason: '$size');
+      await tester.tap(find.text('2'));
+      await tester.tap(find.text('1'));
+      expect(picked, [22, 11], reason: '$size');
+      expect(taps, 0);
+      final box = tester.getRect(find.byType(DeckTileView));
+      await tester.tapAt(box.bottomCenter - const Offset(0, 14));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(taps, 1, reason: '$size');
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('thư mục bung ra từ đúng ô của nó, đóng thì thu về ô đó',
+      (tester) async {
+    const pageKey = ValueKey('trang');
+    await tester.pumpWidget(MaterialApp(
+      home: Align(
+        alignment: Alignment.bottomRight,
+        child: Builder(
+          builder: (context) => GestureDetector(
+            onTap: () => Navigator.of(context).push(expandRoute<void>(
+                context, const ColoredBox(key: pageKey, color: Colors.teal))),
+            child: Container(
+                key: const ValueKey('o'),
+                width: 120,
+                height: 80,
+                color: Colors.red),
+          ),
+        ),
+      ),
+    ));
+    final from = tester.getRect(find.byKey(const ValueKey('o')));
+    final full = Offset.zero & tester.getSize(find.byType(MaterialApp));
+    Rect shown() => tester.getRect(find.byKey(pageKey));
+
+    await tester.tap(find.byKey(const ValueKey('o')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect((shown().center - from.center).distance, lessThan(20));
+    await tester.pump(const Duration(milliseconds: 80));
+    final mid = shown();
+    expect(mid.width, inExclusiveRange(from.width, full.width));
+    await tester.pumpAndSettle();
+    expect(shown(), full);
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 225));
+    expect((shown().center - from.center).distance, lessThan(20));
+    await tester.pumpAndSettle();
+    expect(find.byKey(pageKey), findsNothing);
   });
 
   testWidgets('lưới: ô rộng và kéo-thả đổi chỗ khi đang sửa', (tester) async {

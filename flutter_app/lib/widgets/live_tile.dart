@@ -5,14 +5,31 @@ import '../models/deck.dart';
 import '../services/deck_connection.dart';
 import '../services/live_tiles.dart';
 
-/// Ô có trạng thái thật: chỉ dựng lại khi trạng thái của chính loại ô đó
-/// đổi (bài đang phát, mic, OBS, đồng hồ...), không kéo cả lưới theo.
+/// Mọi thứ thay đổi theo máy tính mà một ô cần để vẽ.
+class TileState {
+  final RemoteApp? app;
+  final AppStatus status;
+  final bool pending;
+
+  /// Trạng thái thật (số đo, đồng hồ, mic đang tắt...). null: ô thường.
+  final LiveFace? live;
+
+  const TileState(
+      {this.app,
+      this.status = const AppStatus(),
+      this.pending = false,
+      this.live});
+}
+
+/// Ô có trạng thái thật: chỉ dựng lại khi trạng thái của chính ô đó đổi
+/// (app của nó mở/đóng, bài đang phát, mic, OBS, đồng hồ...), không kéo cả
+/// lưới theo.
 class LiveTile extends StatelessWidget {
   final DeckTile tile;
 
   /// Khoá của ô ("trang:ô" hoặc "trang:ô/ô con") — đồng hồ hẹn giờ gắn theo.
   final String liveKey;
-  final Widget Function(LiveFace? live) builder;
+  final Widget Function(BuildContext context, TileState state) builder;
 
   const LiveTile({
     super.key,
@@ -34,7 +51,17 @@ class LiveTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isLive(tile)) return builder(null);
+    // select: máy tính báo gì cũng được, ô này không đổi thì không vẽ lại.
+    final (app, status, pending) =
+        context.select<DeckConnection, (RemoteApp?, AppStatus, bool)>((c) => (
+              tile.appId == null ? null : c.catalogById[tile.appId],
+              c.statusOf(tile.appId),
+              c.isPending(tile.appId),
+            ));
+    if (!isLive(tile)) {
+      return builder(
+          context, TileState(app: app, status: status, pending: pending));
+    }
     final conn = context.read<DeckConnection>();
     final timers = context.read<TileTimers>();
     final Listenable source = switch (tile.kind) {
@@ -43,13 +70,18 @@ class LiveTile extends StatelessWidget {
       TileKind.obs => conn.obs,
       TileKind.timer => timers,
       TileKind.plugin => conn.pluginStates,
-      // Số đo hiệu năng đi theo notifyListeners của kết nối.
-      _ => conn,
+      _ => conn.perfLive,
     };
     return ListenableBuilder(
       listenable: source,
       builder: (context, _) => builder(
-          liveFaceOf(tile, key: liveKey, conn: conn, timers: timers)),
+          context,
+          TileState(
+            app: app,
+            status: status,
+            pending: pending,
+            live: liveFaceOf(tile, key: liveKey, conn: conn, timers: timers),
+          )),
     );
   }
 }

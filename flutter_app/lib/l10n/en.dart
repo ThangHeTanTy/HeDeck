@@ -319,22 +319,14 @@ const en = <String, String>{
       'Add at least one app to this mode',
   'Ô hai trạng thái cần tổ hợp phím cho cả mặt phụ':
       'A two-state tile needs a key combo for the back face too',
-  'Sửa ô':
-      'Edit tile',
-  'Xoá ô':
-      'Delete tile',
-  'Tên hiển thị · {0}':
-      'Label · {0}',
-  'Tên hiển thị':
-      'Label',
-  'Để trống thì chỉ hiện icon':
-      'Leave empty to show only the icon',
-  'Âm lượng':
-      'Volume',
-  'Chế độ':
-      'Mode',
-  'Ô hai trạng thái':
-      'Two-state tile',
+  'Sửa ô': 'Edit tile',
+  'Xoá ô': 'Delete tile',
+  'Tên hiển thị · {0}': 'Label · {0}',
+  'Tên hiển thị': 'Label',
+  'Để trống thì hiện tên mặc định': 'Leave empty to show only the icon',
+  'Âm lượng': 'Volume',
+  'Chế độ': 'Mode',
+  'Ô hai trạng thái': 'Two-state tile',
   'Bấm để bật, bấm lại để tắt. Mỗi mặt có icon và màu riêng.':
       'Tap to turn on, tap again to turn off. Each face has its own icon and color.',
   'Mặt chính':
@@ -1327,4 +1319,46 @@ const en = <String, String>{
       'OBS settings saved.',
   'Đang ghi macro — gõ trên bàn phím máy tính, bấm Esc để dừng.':
       'Recording macro — type on the PC keyboard, press Esc to stop.',
+  'Đen tuyền': 'Pure black',
+  'Xanh đêm': 'Midnight blue',
+  'Tím mận': 'Plum',
+  'Rừng đêm': 'Night forest',
+  'Sáng': 'Light',
+  'Kem ấm': 'Warm cream',
+  'Đá xám': 'Slate',
+  'Không mở được ảnh này': 'Couldn\'t open this image',
+  'Chủ đề': 'Theme',
+  'Ô': 'Tiles',
+  'Hình nền trang "{0}"': 'Wallpaper for page "{0}"',
+  'Độ mượt': 'Smoothness',
+  'Theo chủ đề': 'From theme',
+  'Nổi khối': 'Raised',
+  'Phẳng': 'Flat',
+  'Luôn hiện tên ứng dụng': 'Always show app names',
+  'Tắt thì ô chỉ còn icon, trừ khi bạn tự đặt tên':
+      'When off, tiles show only the icon unless you name them',
+  'Đang mở…': 'Opening…',
+  'Ảnh của bạn': 'Your photo',
+  'Đổi ảnh khác': 'Change photo',
+  'Làm dịu hình nền': 'Soften wallpaper',
+  'Mọi trang đã dùng hình nền này': 'All pages now use this wallpaper',
+  'Dùng cho mọi trang': 'Use on all pages',
+  'Chạy 90/120 Hz nếu màn hình có': 'Use 90/120 Hz when available',
+  'Vuốt và chuyển động mượt hơn, tốn pin hơn một chút. Màn hình chờ luôn chạy tốc độ thường.':
+      'Smoother swipes and animations for a little more battery. The standby screen always uses the normal rate.',
+  'Đã xin màn hình chạy {0} Hz': 'Requested {0} Hz',
+  'Màn hình điện thoại này chỉ có 60 Hz': 'This phone\'s screen is 60 Hz only',
+  'Chủ đề, màu, hình nền, kiểu ô': 'Theme, colors, wallpaper, tile style',
+  'Dùng ảnh hoặc GIF của bạn': 'Use your own image or GIF',
+  'Phủ kín cả ô': 'Fill the whole tile',
+  'Tắt thì ảnh nằm giữa ô như icon':
+      'When off, the image sits in the middle like an icon',
+  'Cực quang': 'Aurora',
+  'Hoàng hôn': 'Sunset',
+  'Đại dương': 'Ocean',
+  'Neon': 'Neon',
+  'Rừng sâu': 'Deep forest',
+  'Than hồng': 'Embers',
+  'Kẹo ngọt': 'Candy',
+  'Than chì': 'Graphite',
 };

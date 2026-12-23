@@ -5,8 +5,11 @@ import '../l10n/l10n.dart';
 import '../models/deck.dart';
 import '../services/deck_connection.dart';
 import '../services/live_tiles.dart';
+import '../services/platform/blob_store_io.dart'
+    if (dart.library.js_interop) '../services/platform/blob_store_web.dart';
 import '../theme.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/custom_image.dart';
 import '../widgets/icon_library.dart';
 
 /// Trả về DeckTile mới, hoặc DeckTile.empty nếu người dùng xoá ô.
@@ -212,8 +215,15 @@ class _TileEditScreenState extends State<TileEditScreen> {
       _toast(t('Chọn một ứng dụng trước đã'));
       return;
     }
-    final params = _buildParams();
-    if (params == null) return;
+    final built = _buildParams();
+    if (built == null) return;
+    final faces = [_icon[0], if (_isToggle) _icon[1]];
+    final params = {
+      ...built,
+      // Ảnh riêng phủ kín cả ô thay vì nằm giữa như icon.
+      if (_params['imgFill'] == true && faces.any((i) => imageKeyOf(i) != null))
+        'imgFill': true,
+    };
     if (_kind == TileKind.macro && _keysOf(0).isEmpty) {
       _toast(t('Nhập ít nhất một tổ hợp phím cho mặt chính'));
       return;
@@ -324,7 +334,7 @@ class _TileEditScreenState extends State<TileEditScreen> {
                 labelText: _isToggle && _canToggle
                     ? t('Tên hiển thị · {0}', [_editingFace == 0 ? t('mặt chính') : t('mặt phụ')])
                     : t('Tên hiển thị'),
-                hintText: t('Để trống thì chỉ hiện icon'),
+                hintText: t('Để trống thì hiện tên mặc định'),
               ),
             ),
             const SizedBox(height: 18),
@@ -577,6 +587,7 @@ class _TileEditScreenState extends State<TileEditScreen> {
                   leading: app.icon != null
                       ? AppIcon(
                           bytes: app.icon!,
+                          cacheKey: app.iconKey,
                           size: 26,
                           nativePixels: app.iconNative,
                         )
@@ -792,7 +803,11 @@ class _TileEditScreenState extends State<TileEditScreen> {
               style: TextStyle(color: DeckColors.muted, fontSize: 12)),
           const SizedBox(width: 10),
           if (app?.icon != null)
-            AppIcon(bytes: app!.icon!, size: 22, nativePixels: app.iconNative)
+            AppIcon(
+                bytes: app!.icon!,
+                cacheKey: app.iconKey,
+                size: 22,
+                nativePixels: app.iconNative)
           else
             Icon(Icons.apps_rounded, size: 20, color: DeckColors.muted),
           const SizedBox(width: 10),
@@ -1391,8 +1406,27 @@ class _TileEditScreenState extends State<TileEditScreen> {
 
   // ------------------------------------------------------------- chọn icon
 
+  /// Chọn ảnh hoặc GIF trong điện thoại làm icon.
+  Future<void> _pickImage() async {
+    // Trình duyệt chỉ cho mở trình chọn ảnh ngay trong cú chạm: đừng chờ gì
+    // trước dòng này.
+    final picking = pickImage(maxSide: 320, keepGif: true);
+    final images = context.read<DeckConnection>().images;
+    final face = _editingFace;
+    try {
+      final bytes = await picking;
+      if (bytes == null) return;
+      final key = await images.add(bytes);
+      if (mounted) setState(() => _icon[face] = 'img:$key');
+    } catch (e) {
+      debugPrint('HeDeck: không lấy được ảnh ($e)');
+      if (mounted) _toast(t('Không mở được ảnh này'));
+    }
+  }
+
   Widget _iconPicker() {
     final chosen = _icon[_editingFace];
+    final image = imageKeyOf(chosen);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1422,19 +1456,28 @@ class _TileEditScreenState extends State<TileEditScreen> {
             ),
             child: Row(
               children: [
-                Icon(
-                  IconLibrary.lookup(chosen) ?? Icons.image_search_rounded,
-                  size: 26,
-                  color: chosen.isEmpty
-                      ? DeckColors.muted
-                      : DeckColors.swatch(_accent[_editingFace]),
-                ),
+                if (image != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: CustomImage(image,
+                        width: 30, height: 30, fit: BoxFit.cover),
+                  )
+                else
+                  Icon(
+                    IconLibrary.lookup(chosen) ?? Icons.image_search_rounded,
+                    size: 26,
+                    color: chosen.isEmpty
+                        ? DeckColors.muted
+                        : DeckColors.swatch(_accent[_editingFace]),
+                  ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    chosen.isEmpty
-                        ? t('Chọn từ {0} icon', [IconLibrary.count])
-                        : chosen,
+                    image != null
+                        ? t('Ảnh của bạn')
+                        : chosen.isEmpty
+                            ? t('Chọn từ {0} icon', [IconLibrary.count])
+                            : chosen,
                     style: TextStyle(
                       color: chosen.isEmpty ? DeckColors.muted : DeckColors.text,
                       fontSize: 13,
@@ -1447,6 +1490,23 @@ class _TileEditScreenState extends State<TileEditScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _pickImage,
+          icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+          label: Text(t('Dùng ảnh hoặc GIF của bạn')),
+        ),
+        if (image != null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(t('Phủ kín cả ô'),
+                style: TextStyle(color: DeckColors.text, fontSize: 13)),
+            subtitle: Text(t('Tắt thì ảnh nằm giữa ô như icon'),
+                style: TextStyle(color: DeckColors.muted, fontSize: 11)),
+            value: _params['imgFill'] == true,
+            onChanged: (v) => setState(() => _params['imgFill'] = v),
+          ),
       ],
     );
   }
@@ -1613,6 +1673,7 @@ class _RunningSheetState extends State<RunningPickerSheet> {
                       leading: p.icon != null
                           ? AppIcon(
                               bytes: p.icon!,
+                              cacheKey: p.iconKey,
                               size: 28,
                               nativePixels: p.iconNative)
                           : Icon(Icons.web_asset_rounded,
@@ -1707,6 +1768,7 @@ class _CatalogSheetState extends State<CatalogPickerSheet> {
                         leading: app.icon != null
                             ? AppIcon(
                                 bytes: app.icon!,
+                                cacheKey: app.iconKey,
                                 size: 26,
                                 nativePixels: app.iconNative)
                             : Icon(Icons.apps_rounded,

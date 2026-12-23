@@ -17,7 +17,9 @@ class MediaBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final conn = context.watch<DeckConnection>();
+    // Chỉ cần biết còn nối hay không, đừng vẽ lại theo mọi thay đổi khác.
+    final online = context.select<DeckConnection, bool>((c) => c.isOnline);
+    final conn = context.read<DeckConnection>();
 
     void tap(String action) {
       if (!conn.isOnline) return;
@@ -34,8 +36,7 @@ class MediaBar extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
               child: Icon(icon,
-                  size: 20,
-                  color: conn.isOnline ? DeckColors.text : DeckColors.muted),
+                  size: 20, color: online ? DeckColors.text : DeckColors.muted),
             ),
           ),
         );
@@ -63,8 +64,7 @@ class MediaBar extends StatelessWidget {
               decoration: box,
               padding: const EdgeInsets.all(8),
               child: Icon(Icons.music_note_rounded,
-                  size: 20,
-                  color: conn.isOnline ? DeckColors.text : DeckColors.muted),
+                  size: 20, color: online ? DeckColors.text : DeckColors.muted),
             ),
           ),
         ),

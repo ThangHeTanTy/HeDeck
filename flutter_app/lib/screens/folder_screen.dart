@@ -9,10 +9,12 @@ import '../services/store.dart';
 import '../services/tile_actions.dart';
 import '../services/live_tiles.dart';
 import '../theme.dart';
+import '../widgets/custom_image.dart';
 import '../widgets/deck_grid.dart';
 import '../widgets/deck_tile_view.dart';
 import '../widgets/icon_library.dart';
 import '../widgets/live_tile.dart';
+import '../widgets/wallpaper.dart';
 import 'perf_screen.dart';
 import 'tile_edit_screen.dart';
 
@@ -63,7 +65,8 @@ class _FolderScreenState extends State<FolderScreen> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<Store>();
-    final conn = context.watch<DeckConnection>();
+    // Ô nào cần gì của kết nối thì tự theo dõi (LiveTile).
+    final conn = context.read<DeckConnection>();
     final folder = _folder(store);
     if (folder == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -71,120 +74,128 @@ class _FolderScreenState extends State<FolderScreen> {
       });
       return const Scaffold();
     }
-    final children =
-        List<DeckTile>.generate(DeckPage.maxSlots, folder.child);
+    final children = List<DeckTile>.generate(DeckPage.maxSlots, folder.child);
     final firstEmpty = firstOpenSlot(children, store.capacity);
+    final page = store.pages[widget.pageIndex];
+    final look = store.look.copyWith(overWallpaper: page.wallpaper.isNotEmpty);
+    final image = imageKeyOf(folder.front.icon);
 
     return Scaffold(
       backgroundColor: DeckColors.bg,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 14, 10),
-          child: Column(
-            children: [
-              SizedBox(
-                height: 46,
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: t('Quay lại'),
-                      icon: Icon(Icons.arrow_back_rounded,
-                          color: DeckColors.text),
-                      onPressed: () => Navigator.of(context).maybePop(),
-                    ),
-                    Icon(IconLibrary.lookup(folder.front.icon) ??
-                            Icons.folder_rounded,
-                        size: 20,
-                        color: DeckColors.swatch(folder.front.accent)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        folder.front.label.isEmpty
-                            ? t('Thư mục')
-                            : folder.front.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: DeckColors.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600),
+      body: Stack(fit: StackFit.expand, children: [
+        DeckBackground(wallpaper: page.wallpaper, dim: page.wallDim),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 14, 10),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 46,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: t('Quay lại'),
+                        icon: Icon(Icons.arrow_back_rounded,
+                            color: DeckColors.text),
+                        onPressed: () => Navigator.of(context).maybePop(),
                       ),
-                    ),
-                    if (_editing)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Text(t('Giữ và kéo để đổi chỗ'),
-                            style: TextStyle(
-                                color: DeckColors.muted, fontSize: 11)),
+                      if (image != null)
+                        CustomImage(image, width: 24, height: 24)
+                      else
+                        Icon(
+                            IconLibrary.lookup(folder.front.icon) ??
+                                Icons.folder_rounded,
+                            size: 20,
+                            color: DeckColors.swatch(folder.front.accent)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          folder.front.label.isEmpty
+                              ? t('Thư mục')
+                              : folder.front.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: DeckColors.text,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600),
+                        ),
                       ),
-                    IconButton(
-                      tooltip: _editing ? t('Xong') : t('Sửa thư mục'),
-                      icon: Icon(
-                          _editing ? Icons.check_rounded : Icons.edit_rounded,
-                          color: _editing
-                              ? DeckColors.accent
-                              : DeckColors.muted),
-                      onPressed: () => setState(() => _editing = !_editing),
-                    ),
-                  ],
+                      if (_editing)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Text(t('Giữ và kéo để đổi chỗ'),
+                              style: TextStyle(
+                                  color: DeckColors.muted, fontSize: 11)),
+                        ),
+                      IconButton(
+                        tooltip: _editing ? t('Xong') : t('Sửa thư mục'),
+                        icon: Icon(
+                            _editing ? Icons.check_rounded : Icons.edit_rounded,
+                            color: _editing
+                                ? DeckColors.accent
+                                : DeckColors.muted),
+                        onPressed: () => setState(() => _editing = !_editing),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Expanded(
-                child: DeckGrid(
-                  tiles: children,
-                  rows: store.rows,
-                  editing: _editing,
-                  onSwap: (a, b) => store.swapChildren(
-                      widget.pageIndex, widget.slot, a, b),
-                  buildTile: (i, tile) => LiveTile(
-                    tile: tile,
-                    liveKey: _key(i),
-                    builder: (live) => DeckTileView(
+                const SizedBox(height: 6),
+                Expanded(
+                  child: DeckGrid(
+                    tiles: children,
+                    rows: store.rows,
+                    editing: _editing,
+                    onSwap: (a, b) =>
+                        store.swapChildren(widget.pageIndex, widget.slot, a, b),
+                    buildTile: (i, tile) => LiveTile(
                       tile: tile,
-                      app: tile.appId == null
-                          ? null
-                          : conn.catalogById[tile.appId],
-                      status: conn.statusOf(tile.appId),
-                      pending: conn.isPending(tile.appId),
-                      editing: _editing,
-                      flipped: store.isFlippedKey(_key(i)),
-                      isFirstEmpty: i == firstEmpty,
-                      live: live,
-                      onTap: () {
-                        if (_editing || tile.isEmpty) {
-                          _edit(i, tile);
-                        } else if (tile.kind == TileKind.stat) {
-                          Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => const PerfScreen()));
-                        } else {
-                          fireTile(context, tile, flipKey: _key(i));
-                        }
-                      },
-                      onHold: tile.kind == TileKind.timer
-                          ? () {
-                              if (context.read<TileTimers>().reset(_key(i))) {
-                                HapticFeedback.mediumImpact();
-                              } else {
-                                _edit(i, tile);
+                      liveKey: _key(i),
+                      builder: (_, s) => DeckTileView(
+                        tile: tile,
+                        app: s.app,
+                        status: s.status,
+                        pending: s.pending,
+                        look: look,
+                        editing: _editing,
+                        flipped: store.isFlippedKey(_key(i)),
+                        isFirstEmpty: i == firstEmpty,
+                        live: s.live,
+                        onTap: () {
+                          if (_editing || tile.isEmpty) {
+                            _edit(i, tile);
+                          } else if (tile.kind == TileKind.stat) {
+                            Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => const PerfScreen()));
+                          } else {
+                            fireTile(context, tile, flipKey: _key(i));
+                          }
+                        },
+                        onHold: tile.kind == TileKind.timer
+                            ? () {
+                                if (context.read<TileTimers>().reset(_key(i))) {
+                                  HapticFeedback.mediumImpact();
+                                } else {
+                                  _edit(i, tile);
+                                }
                               }
-                            }
-                          : null,
-                      onEdit: () => _edit(i, tile),
-                      onForceClose: () {
-                        if (tile.appId != null) conn.close(tile.appId!);
-                      },
-                      onPickWindow: tile.appId == null
-                          ? null
-                          : (w) => conn.focusWindow(tile.appId!, w.hwnd),
+                            : null,
+                        onEdit: () => _edit(i, tile),
+                        onForceClose: () {
+                          if (tile.appId != null) conn.close(tile.appId!);
+                        },
+                        onPickWindow: tile.appId == null
+                            ? null
+                            : (w) => conn.focusWindow(tile.appId!, w.hwnd),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
+      ]),
     );
   }
 }

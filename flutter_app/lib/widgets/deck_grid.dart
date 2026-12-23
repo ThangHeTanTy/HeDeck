@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/deck.dart';
 import '../theme.dart';
+import 'deck_tile_view.dart';
 
 /// Lưới ô của một trang (hoặc một thư mục).
 ///
@@ -20,7 +21,7 @@ class DeckGrid extends StatelessWidget {
   final void Function(int from, int to)? onSwap;
 
   static const cols = 5;
-  static const gap = 8.0;
+  static const gap = 10.0;
 
   const DeckGrid({
     super.key,
@@ -57,6 +58,8 @@ class DeckGrid extends StatelessWidget {
           width: gridW,
           height: gridH,
           child: Stack(
+            // Ô đang chạy toả sáng ra ngoài mép một chút.
+            clipBehavior: Clip.none,
             children: [
               for (final cell in cells)
                 Positioned(
@@ -109,7 +112,8 @@ class DeckGrid extends StatelessWidget {
           duration: const Duration(milliseconds: 120),
           foregroundDecoration: hovering
               ? BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius:
+                      BorderRadius.circular(DeckTileView.radiusFor(h)),
                   border: Border.all(color: DeckColors.accent, width: 2.5),
                 )
               : null,

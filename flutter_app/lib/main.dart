@@ -10,6 +10,7 @@ import 'l10n/l10n.dart';
 import 'screens/splash_screen.dart';
 import 'services/deck_connection.dart';
 import 'services/device_identity.dart';
+import 'services/display_mode.dart';
 import 'services/backup_sync.dart';
 import 'services/live_tiles.dart';
 import 'services/link_restore.dart';
@@ -173,6 +174,7 @@ class _BootAppState extends State<BootApp> {
 
       _slowTimer?.cancel();
       if (!mounted) return;
+      setHighRefresh(store.highRefresh);
       setState(() {
         _store = store;
         _identity = identity;
@@ -218,10 +220,11 @@ class _BootScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Cùng nền trắng và chú hề như màn hình mở đầu, nên lúc chuyển sang
-    // không thấy giật.
+    // Cùng nền tối và chú hề như màn hình mở đầu (và nền cửa sổ Android,
+    // android_patch/launch_background.xml), nên lúc chuyển sang không thấy
+    // giật, mở trong phòng tối không chói.
     return Material(
-      color: Colors.white,
+      color: bootBackground,
       child: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -231,9 +234,9 @@ class _BootScreen extends StatelessWidget {
               children: [
                 const ClownLogo(size: 96, shadow: false),
                 const SizedBox(height: 14),
-                Text('HeDeck',
+                const Text('HeDeck',
                     style: TextStyle(
-                        color: DeckColors.bg,
+                        color: bootText,
                         fontSize: 26,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(height: 18),
@@ -241,7 +244,7 @@ class _BootScreen extends StatelessWidget {
                   Text(t('Không khởi động được ở bước: {0}', [step]),
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                          color: Color(0xFFB3261E),
+                          color: Color(0xFFFF8A80),
                           fontSize: 14,
                           fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
@@ -250,7 +253,7 @@ class _BootScreen extends StatelessWidget {
                     child: Text(error!,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            color: Color(0xFF444444),
+                            color: Color(0xFFC3C8D4),
                             fontSize: 12,
                             height: 1.5)),
                   ),
@@ -259,11 +262,11 @@ class _BootScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(t('Lặp lại nhiều lần thì chụp màn hình này gửi Hề IT.'),
                       style: const TextStyle(
-                          color: Color(0xFF777777), fontSize: 11)),
+                          color: Color(0xFF8A90A0), fontSize: 11)),
                 ] else if (slow)
                   Text('$step…',
                       style: const TextStyle(
-                          color: Color(0xFF777777), fontSize: 13)),
+                          color: Color(0xFF8A90A0), fontSize: 13)),
               ],
             ),
           ),
@@ -306,8 +309,8 @@ class DeckApp extends StatelessWidget {
         ),
       ],
       // Đổi chủ đề thì dựng lại ThemeData (nút, ô nhập, nền trang...).
-      child: Selector<Store, bool>(
-        selector: (_, s) => s.dark,
+      child: Selector<Store, String>(
+        selector: (_, s) => s.themeKey,
         builder: (_, __, ___) => MaterialApp(
           title: 'HeDeck',
           debugShowCheckedModeBanner: false,

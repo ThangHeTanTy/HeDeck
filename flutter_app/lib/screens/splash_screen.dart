@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -42,7 +41,7 @@ class _SplashScreenState extends State<SplashScreen> {
     // lại cả màn hình chính bằng một khoá mới. Lớp phủ mở đầu nằm ngoài khoá
     // này nên không chạy lại hoạt ảnh.
     final lang = context.select<Store, AppLang>((s) => s.lang);
-    final dark = context.select<Store, bool>((s) => s.dark);
+    final theme = context.select<Store, String>((s) => s.themeKey);
     // Đổi sang máy tính khác: dựng lại deck từ đầu (kết nối máy mới).
     final pc = context.select<Store, String>((s) => s.profileId);
 
@@ -57,7 +56,7 @@ class _SplashScreenState extends State<SplashScreen> {
           // Màn hình chính dựng ngay từ đầu, nằm dưới lớp phủ
           KeyedSubtree(
             // Màu cũng đọc lúc dựng widget, nên đổi chủ đề cũng cần khoá mới.
-            key: ValueKey('$lang-$dark-$pc'),
+            key: ValueKey('$lang-$theme-$pc'),
             child: paired ? const DeckScreen() : const PairScreen(),
           ),
 
@@ -68,8 +67,13 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 }
 
-/// Lớp phủ mở đầu: chú hề hiện trên nền trắng, rồi một vòng tối lan từ giữa ra
-/// phủ kín, sau đó cả lớp mờ dần để lộ màn hình bên dưới.
+/// Màu của màn hình mở đầu. Cố định, không theo chủ đề: lúc này còn chưa đọc
+/// cấu hình, và phải khớp với nền cửa sổ Android vẽ trước khi Flutter chạy.
+const bootBackground = Color(0xFF0F1218);
+const bootText = Color(0xFFF2F4F9);
+
+/// Lớp phủ mở đầu: chú hề đứng đó từ màn hình khởi động, nhún nhẹ một cái
+/// rồi mờ đi để lộ deck bên dưới. Ngắn thôi — mở deck là để bấm nút.
 class _SplashOverlay extends StatefulWidget {
   final VoidCallback onDone;
   const _SplashOverlay({required this.onDone});
@@ -80,11 +84,10 @@ class _SplashOverlay extends StatefulWidget {
 
 class _SplashOverlayState extends State<_SplashOverlay>
     with SingleTickerProviderStateMixin {
-  static const _total = Duration(milliseconds: 1650);
+  static const _total = Duration(milliseconds: 620);
 
   late final AnimationController _c;
-  late final Animation<double> _logoIn;
-  late final Animation<double> _sweep;
+  late final Animation<double> _pop;
   late final Animation<double> _fadeOut;
 
   Timer? _safety;
@@ -94,28 +97,19 @@ class _SplashOverlayState extends State<_SplashOverlay>
   void initState() {
     super.initState();
     _c = AnimationController(vsync: this, duration: _total);
-
-    _logoIn = CurvedAnimation(
-      parent: _c,
-      curve: const Interval(0.0, 0.30, curve: Curves.easeOutBack),
-    );
-    _sweep = CurvedAnimation(
-      parent: _c,
-      curve: const Interval(0.55, 0.88, curve: Curves.easeInCubic),
-    );
+    _pop = CurvedAnimation(
+        parent: _c, curve: const Interval(0, 0.55, curve: Curves.easeOutBack));
     _fadeOut = CurvedAnimation(
-      parent: _c,
-      curve: const Interval(0.88, 1.0, curve: Curves.easeOut),
-    );
+        parent: _c, curve: const Interval(0.55, 1, curve: Curves.easeOut));
 
     _c.addStatusListener((s) {
-      if (s == AnimationStatus.completed) _finish(t('hoạt ảnh xong'));
+      if (s == AnimationStatus.completed) _finish('hoạt ảnh xong');
     });
 
     // Lưới an toàn: dù hoạt ảnh có trục trặc gì, lớp phủ vẫn phải biến mất.
     // Không bao giờ để người dùng ngồi nhìn một màn hình đứng yên.
     _safety = Timer(_total + const Duration(seconds: 2), () {
-      _finish(t('hết thời gian chờ'));
+      _finish('hết thời gian chờ');
     });
 
     _c.forward();
@@ -141,78 +135,40 @@ class _SplashOverlayState extends State<_SplashOverlay>
     return AnimatedBuilder(
       animation: _c,
       builder: (context, _) {
-        final opacity = (1 - _fadeOut.value).clamp(0.0, 1.0);
-        if (opacity <= 0) return const SizedBox.shrink();
-
-        return Opacity(
-          opacity: opacity,
-          child: Material(
-            color: Colors.white,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Center(
-                  child: Opacity(
-                    opacity: _logoIn.value.clamp(0.0, 1.0),
-                    child: Transform.scale(
-                      scale: 0.72 + 0.28 * _logoIn.value,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const ClownLogo(size: 132, shadow: false),
-                          const SizedBox(height: 18),
-                          Text(
-                            'HeDeck',
-                            style: TextStyle(
-                              color: DeckColors.bg,
-                              fontSize: 30,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.5,
-                            ),
-                          ),
-                        ],
+        final gone = _fadeOut.value;
+        // Đang mờ đi thì bấm được deck bên dưới luôn, khỏi chờ.
+        return IgnorePointer(
+          ignoring: gone > 0,
+          child: Opacity(
+            opacity: 1 - gone,
+            child: ColoredBox(
+              color: bootBackground,
+              child: Center(
+                child: Transform.scale(
+                  scale: 0.9 + 0.1 * _pop.value + 0.12 * gone,
+                  child: const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClownLogo(size: 108, shadow: false),
+                      SizedBox(height: 14),
+                      Text(
+                        'HeDeck',
+                        style: TextStyle(
+                          color: bootText,
+                          fontSize: 27,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.5,
+                          decoration: TextDecoration.none,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-
-                // Vòng tối lan từ tâm ra, nuốt dần nền trắng
-                if (_sweep.value > 0)
-                  IgnorePointer(
-                    child: CustomPaint(
-                      painter: _SweepPainter(
-                        progress: _sweep.value,
-                        color: DeckColors.bg,
-                      ),
-                    ),
-                  ),
-              ],
+              ),
             ),
           ),
         );
       },
     );
   }
-}
-
-class _SweepPainter extends CustomPainter {
-  final double progress;
-  final Color color;
-
-  _SweepPainter({required this.progress, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    // Bán kính đủ phủ tới góc xa nhất, cộng thêm chút cho chắc
-    final maxRadius =
-        math.sqrt(size.width * size.width + size.height * size.height) / 2 + 8;
-    // Bắt đầu từ cỡ chú hề chứ không phải từ một chấm, cho liền mạch
-    final radius = 56 + (maxRadius - 56) * progress.clamp(0.0, 1.0);
-    canvas.drawCircle(center, radius, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_SweepPainter old) =>
-      old.progress != progress || old.color != color;
 }

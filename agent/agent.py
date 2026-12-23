@@ -22,6 +22,7 @@ from pathlib import Path
 import websockets
 
 import app_volume
+import blobs
 import catalog
 import perf
 import instance
@@ -41,18 +42,21 @@ import security
 import updater
 import web_ui
 import win_control
+import win_events
+import ws_frames
 
 PORT = 8787
 SERVICE_TYPE = "_hedeck._tcp.local."
 STATE_FILE = catalog.CONFIG_DIR / "agent.json"
 PAIR_WINDOW = 300          # mã ghép cặp sống 5 phút
 STATUS_INTERVAL = 1.5      # giây
+STATUS_RESEND = 15         # trạng thái không đổi vẫn gửi lại sau ngần này giây
 UPDATE_INTERVAL = 12 * 3600  # hỏi GitHub bản mới mỗi 12 giờ
 ALLOW_MACROS = True        # đặt False nếu không muốn điện thoại gõ phím vào máy
 # Tăng mỗi khi giao thức với app thay đổi. App so số này để báo người dùng
 # chạy lại agent sau khi cập nhật code — pull code xong mà quên tắt cửa sổ
 # agent cũ thì nó vẫn chạy bản cũ, mọi tính năng mới im lặng không hoạt động.
-AGENT_VERSION = 12
+AGENT_VERSION = 13
 
 # Lệnh có thể chạy lâu (bước chờ, chờ người gõ phím): chạy nền.
 SLOW_COMMANDS = {"macro", "macro_record", "plugin_run", "plugin_state", "obs"}
@@ -105,6 +109,18 @@ class Agent:
         self.by_id = {}
         self.catalog_ready = False
         self.clients = set()          # websocket đã xác thực
+        # Trạng thái gửi lần cuối cho từng điện thoại: (tin, lúc gửi). Giống
+        # hệt lần trước thì thôi — trước đây mỗi 1,5 giây lại gửi một lần, và
+        # điện thoại vẽ lại cả màn hình dù không có gì đổi.
+        self._status_sent = {}
+        self._status_wake = None      # có gì vừa đổi thì đánh thức vòng đo
+        self._status_timer = None
+        self._status_at = 0.0
+        # App bản mới nhận mã icon rồi chỉ xin icon còn thiếu.
+        self._icon_keys = {}          # id app -> mã icon
+        self._icons = {}              # mã icon -> PNG (base64)
+        self._keyed_ws = set()
+        self.blobs = blobs.Blobs(catalog.CONFIG_DIR / "anh")
         self._volume_watch = set()    # app_id có ô âm lượng trên deck
         self._scan_pool = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="hedeck-scan")
@@ -191,7 +207,43 @@ class Agent:
     def _set_apps(self, apps):
         self.apps = apps
         self.by_id = {a["id"]: a for a in apps}
+        self._icon_keys = {a["id"]: catalog.icon_key(a) for a in apps}
+        self._icons = {self._icon_keys[a["id"]]: a["icon"]
+                       for a in apps if a.get("icon")}
         self.catalog_ready = True
+
+    def catalog_message(self, ws):
+        """Danh sách app cho một điện thoại: app bản mới chỉ cần mã icon."""
+        keys = self._icon_keys if ws in self._keyed_ws else None
+        return {"t": "catalog", "apps": catalog.public_view(self.apps, keys)}
+
+    async def broadcast_catalog(self):
+        packed = {}
+        for ws in list(self.clients):
+            keyed = ws in self._keyed_ws
+            if keyed not in packed:
+                packed[keyed] = json.dumps(self.catalog_message(ws))
+            try:
+                await ws.send(packed[keyed])
+            except Exception:
+                self.clients.discard(ws)
+
+    async def send_icons(self, ws, keys):
+        """Gửi các icon điện thoại còn thiếu, gói nhị phân từng đợt nhỏ để
+        ô nào có icon trước thì hiện trước."""
+        batch, size = [], 0
+        try:
+            for key in keys:
+                raw = base64.b64decode(self._icons.get(key, ""))
+                batch.append(key.encode() + len(raw).to_bytes(4, "big") + raw)
+                size += len(raw)
+                if size >= 192 * 1024:
+                    await ws.send(b"HDI1" + b"".join(batch))
+                    batch, size = [], 0
+            if batch:
+                await ws.send(b"HDI1" + b"".join(batch))
+        except websockets.ConnectionClosed:
+            pass    # điện thoại vừa ngắt; lần sau nối lại nó xin tiếp
 
     async def load_catalog(self, rescan=False):
         """Hai chặng: gửi danh sách app ngay, icon bổ sung sau.
@@ -234,9 +286,7 @@ class Agent:
         # Chặng 1 — danh sách đã dùng được, mở khoá ngay.
         self._set_apps(apps)
         log(f"Danh sách sẵn sàng: {len(apps)} ứng dụng")
-        await self.broadcast(
-            {"t": "catalog", "apps": catalog.public_view(apps)}
-        )
+        await self.broadcast_catalog()
         if not apps:
             log("Danh mục trống. Thử: python agent.py --rescan")
             return
@@ -261,9 +311,7 @@ class Agent:
 
         self._set_apps(apps)
         log(f"Đã lấy {got}/{len(apps)} icon")
-        await self.broadcast(
-            {"t": "catalog", "apps": catalog.public_view(apps)}
-        )
+        await self.broadcast_catalog()
 
     def _spawn(self, coro):
         """Chạy nền nhưng không nuốt lỗi — task chết lặng lẽ rất khó lần ra."""
@@ -280,14 +328,6 @@ class Agent:
             import traceback
             log(f"LỖI ở tác vụ nền: {exc}")
             traceback.print_exception(type(exc), exc, exc.__traceback__)
-
-    async def broadcast(self, payload):
-        message = json.dumps(payload)
-        for ws in list(self.clients):
-            try:
-                await ws.send(message)
-            except Exception:
-                self.clients.discard(ws)
 
     def new_pair_code(self, announce=True):
         self.pair_code = f"{secrets.randbelow(1000000):06d}"
@@ -596,7 +636,10 @@ class Agent:
             out[app["id"]] = entry
         return out, front
 
-    async def send_status(self):
+    async def send_status(self, force=False):
+        """Đo và gửi trạng thái cửa sổ. Chỉ gửi khi có gì đổi; force: gửi cả
+        khi giống lần trước (điện thoại vừa đoán trước kết quả một cú bấm,
+        đoán sai thì phải sửa lại được)."""
         if not self.clients:
             return
         try:
@@ -605,19 +648,53 @@ class Agent:
             log("Lỗi lấy trạng thái:", exc)
             return
         msg = json.dumps({"t": "status", "apps": apps, "fg": front})
+        now = time.monotonic()
+        self._status_at = now
         dead = []
         for ws in list(self.clients):
+            last, at = self._status_sent.get(ws, (None, 0.0))
+            if not force and last == msg and now - at < STATUS_RESEND:
+                continue
             try:
                 await ws.send(msg)
+                self._status_sent[ws] = (msg, now)
             except Exception:
                 dead.append(ws)
         for ws in dead:
             self.clients.discard(ws)
+            self._status_sent.pop(ws, None)
 
     async def status_loop(self):
+        """Đo ngay khi Windows báo có cửa sổ đổi; không có gì thì vẫn đo theo
+        nhịp, phòng khi sự kiện bị lỡ (và để cập nhật âm lượng từng app)."""
+        self._status_wake = asyncio.Event()
+        win_events.start(self.window_event, log)
         while True:
-            await asyncio.sleep(STATUS_INTERVAL)
+            try:
+                await asyncio.wait_for(self._status_wake.wait(),
+                                       STATUS_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+            self._status_wake.clear()
             await self.send_status()
+
+    def window_event(self, urgent):
+        """Gọi từ luồng nghe sự kiện của Windows."""
+        if self.clients:
+            self.loop.call_soon_threadsafe(self._wake_status, urgent)
+
+    def _wake_status(self, urgent):
+        # Đổi cửa sổ thì đo ngay; mở/đóng thì chờ thêm chút cho gọn một lần.
+        # Hai lần đo cách nhau ít nhất 0,2 giây để không ngốn CPU của game.
+        due = self.loop.time() + (0.03 if urgent else 0.3)
+        due = max(due, self.loop.time()
+                  + 0.2 - (time.monotonic() - self._status_at))
+        if self._status_timer is not None:
+            if (not self._status_timer.cancelled()
+                    and self.loop.time() < self._status_timer.when() <= due):
+                return
+            self._status_timer.cancel()
+        self._status_timer = self.loop.call_at(due, self._status_wake.set)
 
     async def perf_loop(self):
         """Mỗi giây đo một lần, chỉ gửi cho điện thoại đang xem tab Hiệu năng."""
@@ -752,7 +829,7 @@ class Agent:
         """Đóng hay chọn cửa sổ xong thì báo lại ngay, khỏi chờ nhịp 1,5 giây
         — số trên ô phải khớp với cửa sổ thật càng sớm càng tốt."""
         await asyncio.sleep(delay)
-        await self.send_status()
+        await self.send_status(force=True)
 
     def _owns_window(self, app, hwnd):
         procs, dirs = catalog.match_of(app)
@@ -799,8 +876,7 @@ class Agent:
             self._set_apps(sorted(self.apps + [app],
                                   key=lambda a: a["name"].lower()))
             await self.run_scan(catalog.save, self.apps)
-            await self.broadcast(
-                {"t": "catalog", "apps": catalog.public_view(self.apps)})
+            await self.broadcast_catalog()
             log(f"Đã thêm từ cửa sổ đang mở: {name} ({path})")
         return {"t": "adopted", "app_id": app["id"]}
 
@@ -940,10 +1016,43 @@ class Agent:
             return None
 
         if kind == "catalog":
+            if msg.get("keys"):
+                self._keyed_ws.add(ws)
             if not self.catalog_ready:
                 # Đang quét: báo để app hiện trạng thái chờ thay vì tưởng lỗi.
                 return {"t": "catalog_pending"}
-            return {"t": "catalog", "apps": catalog.public_view(self.apps)}
+            return self.catalog_message(ws)
+
+        if kind == "icons":
+            keys = [k for k in (msg.get("keys") or [])[:2000]
+                    if isinstance(k, str) and len(k) == 16 and k.isalnum()]
+            self._spawn(self.send_icons(ws, keys))
+            return None
+
+        if kind == "blob_put":
+            # Ảnh người dùng tự chọn cho ô / hình nền: giữ một bản ở đây.
+            try:
+                data = base64.b64decode(str(msg.get("data", "")))
+                await self.run_blocking(self.blobs.put, str(msg.get("key")),
+                                        data)
+            except (ValueError, OSError) as exc:
+                log("Không lưu được ảnh của điện thoại:", exc)
+            return None
+
+        if kind == "blob_get":
+            key = str(msg.get("key"))
+            if not blobs.KEY.match(key):
+                return None
+            data = await self.run_blocking(self.blobs.get, key)
+            await ws.send(b"HDB1" + key.encode() + (data or b""))
+            return None
+
+        if kind == "blob_have":
+            # Điện thoại hỏi máy tính đang thiếu ảnh nào để gửi bù.
+            keys = [str(k) for k in (msg.get("keys") or [])[:400]]
+            return {"t": "blob_missing",
+                    "keys": [k for k in keys
+                             if blobs.KEY.match(k) and not self.blobs.has(k)]}
 
         if kind == "rescan":
             self._spawn(self.load_catalog(rescan=True))
@@ -1440,6 +1549,12 @@ class Agent:
                 await ws.send(json.dumps({
                     "t": "editor_saved", "device": dev_id,
                     "pushed": pushed, "pc_rev": dev["pc_rev"]}))
+            elif kind == "editor_blob":
+                key = str(msg.get("key"))
+                data = await self.run_blocking(self.blobs.get, key)
+                await ws.send(json.dumps({
+                    "t": "editor_blob", "key": key,
+                    "data": base64.b64encode(data).decode() if data else ""}))
             elif kind == "editor_devices":
                 await ws.send(json.dumps({
                     "t": "editor_devices", "devices": self._editor_devices()}))
@@ -1602,6 +1717,8 @@ class Agent:
             log("Lỗi kết nối:", exc)
         finally:
             self.clients.discard(ws)
+            self._status_sent.pop(ws, None)
+            self._keyed_ws.discard(ws)
             self._ws_device.pop(ws, None)
             self._screen_last.pop(ws, None)
             self._cursor_ws.pop(ws, None)
@@ -1685,6 +1802,8 @@ async def main(args, on_ready=None):
             server = await websockets.serve(
                 agent.serve, "0.0.0.0", args.port,
                 ping_interval=20, ping_timeout=20, max_size=32 * 2 ** 20,
+                # Chỉ nén tin chữ; ảnh đã nén sẵn thì gửi thẳng.
+                compression=None, extensions=ws_frames.extensions(),
                 # Cùng cổng: yêu cầu thường là tải bản web, WebSocket đi tiếp.
                 **extra)
             break

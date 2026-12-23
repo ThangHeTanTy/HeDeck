@@ -424,14 +424,27 @@ def is_launcher_app(app):
         "://" in app.get("path", "")
 
 
-def public_view(apps):
-    """Bản gửi cho điện thoại: không lộ đường dẫn tuyệt đối."""
+def icon_key(app):
+    """Mã của icon, tính từ nội dung. Rỗng nếu app chưa có icon.
+
+    Điện thoại lưu icon theo mã này: icon không đổi thì khỏi tải lại."""
+    icon = app.get("icon")
+    return hashlib.sha1(icon.encode()).hexdigest()[:16] if icon else ""
+
+
+def public_view(apps, keys=None):
+    """Bản gửi cho điện thoại: không lộ đường dẫn tuyệt đối.
+
+    keys (id app -> mã icon): chỉ gửi mã, điện thoại nào thiếu icon nào thì
+    xin sau. Bỏ trống: kèm luôn icon như trước (app bản cũ, trình sửa bố cục).
+    """
     return [
         {
             "id": a["id"],
             "name": a["name"],
             "exe": a["exe"],
-            "icon": a.get("icon"),
+            **({"icon": a.get("icon")} if keys is None
+               else {"icon_key": keys.get(a["id"], "")}),
             # Kích thước gốc thật, để app không phóng to quá mức thành vỡ hình
             "icon_native": a.get("icon_native", 0),
         }

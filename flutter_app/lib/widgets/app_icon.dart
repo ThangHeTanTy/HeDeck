@@ -1,4 +1,4 @@
-import 'dart:collection';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -15,6 +15,48 @@ class _Trimmed {
   _Trimmed(this.image, this.content);
 }
 
+/// Màu chủ đạo của một ảnh RGBA: màu nổi (đậm, tươi) chiếm nhiều chỗ nhất.
+/// Null nếu ảnh gần như chỉ có trắng, đen, xám.
+Color? dominantColor(Uint8List rgba) {
+  const bins = 24;
+  final weight = List.filled(bins, 0.0);
+  final r = List.filled(bins, 0.0),
+      g = List.filled(bins, 0.0),
+      b = List.filled(bins, 0.0);
+  var total = 0.0, seen = 0;
+  // Lấy mẫu thưa: icon 256×256 chỉ cần vài nghìn điểm là đủ.
+  final step = math.max(1, rgba.length ~/ 4 ~/ 6000) * 4;
+  for (var i = 0; i + 3 < rgba.length; i += step) {
+    if (rgba[i + 3] < 128) continue;
+    seen++;
+    final cr = rgba[i], cg = rgba[i + 1], cb = rgba[i + 2];
+    final hi = math.max(cr, math.max(cg, cb));
+    final lo = math.min(cr, math.min(cg, cb));
+    final d = hi - lo;
+    if (d < 24) continue; // xám
+    final hue = hi == cr
+        ? ((cg - cb) / d) % 6
+        : hi == cg
+            ? (cb - cr) / d + 2
+            : (cr - cg) / d + 4;
+    final bin = (hue / 6 * bins).floor() % bins;
+    final w = d / hi * (hi / 255); // độ tươi × độ sáng
+    weight[bin] += w;
+    r[bin] += cr * w;
+    g[bin] += cg * w;
+    b[bin] += cb * w;
+    total += w;
+  }
+  if (seen == 0 || total < seen * 0.03) return null;
+  var best = 0;
+  for (var i = 1; i < bins; i++) {
+    if (weight[i] > weight[best]) best = i;
+  }
+  final w = weight[best];
+  return Color.fromARGB(
+      255, (r[best] / w).round(), (g[best] / w).round(), (b[best] / w).round());
+}
+
 /// Vẽ icon ứng dụng sao cho phần có nội dung luôn nằm giữa và lấp đầy ô.
 ///
 /// Nhiều icon Windows là ảnh vuông nhưng hình vẽ chỉ chiếm một góc, phần còn
@@ -22,6 +64,10 @@ class _Trimmed {
 /// quét kênh alpha một lần để tìm vùng có nội dung, rồi chỉ vẽ đúng vùng đó.
 class AppIcon extends StatefulWidget {
   final Uint8List bytes;
+
+  /// Mã theo nội dung (RemoteApp.iconKey): icon giống nhau chỉ giải mã một
+  /// lần, dù máy tính gửi lại danh sách bao nhiêu lần.
+  final String cacheKey;
 
   /// Kích thước tối đa được phép chiếm.
   final double size;
@@ -34,55 +80,56 @@ class AppIcon extends StatefulWidget {
     super.key,
     required this.bytes,
     required this.size,
+    this.cacheKey = '',
     this.nativePixels = 0,
   });
 
-  @override
-  State<AppIcon> createState() => _AppIconState();
-}
+  /// Ảnh đã giải mã, dùng gần nhất nằm cuối. Mỗi icon 256×256 tốn 256 KB nên
+  /// chỉ giữ chừng này; danh sách chọn app có thể lướt qua vài trăm icon.
+  static const maxCached = 72;
+  static final _cache = <String, Future<_Trimmed?>>{};
 
-class _AppIconState extends State<AppIcon> {
-  /// Mỗi mảng byte chỉ phải giải mã và quét một lần cho cả vòng đời app.
-  static final Map<Uint8List, Future<_Trimmed?>> _cache =
-      HashMap<Uint8List, Future<_Trimmed?>>(
-    equals: identical,
-    hashCode: identityHashCode,
-  );
+  /// Màu chủ đạo theo mã icon — nhỏ xíu nên giữ mãi.
+  static final Map<String, Color?> _colors = {};
 
-  _Trimmed? _ready;
+  @visibleForTesting
+  static int get cachedCount => _cache.length;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
+  static String _keyFor(String cacheKey, Uint8List bytes) =>
+      cacheKey.isNotEmpty ? cacheKey : 'h${Object.hashAll(bytes)}';
 
-  @override
-  void didUpdateWidget(AppIcon old) {
-    super.didUpdateWidget(old);
-    if (!identical(old.bytes, widget.bytes)) {
-      _ready = null;
-      _load();
+  static Future<_Trimmed?> _get(String key, Uint8List bytes) {
+    final hit = _cache.remove(key);
+    final future = hit ?? _decodeAndTrim(key, bytes);
+    _cache[key] = future;
+    while (_cache.length > maxCached) {
+      final old = _cache.remove(_cache.keys.first)!;
+      // Widget nào đang dùng thì giữ bản sao riêng (clone), bỏ bản gốc được.
+      old.then((v) => v?.image.dispose());
     }
+    return future;
   }
 
-  Future<void> _load() async {
-    final bytes = widget.bytes;
-    final future = _cache.putIfAbsent(bytes, () => _decodeAndTrim(bytes));
-    final result = await future;
-    if (mounted && identical(bytes, widget.bytes)) {
-      setState(() => _ready = result);
-    }
+  /// Màu chủ đạo của icon, null nếu chưa biết hoặc icon không có màu.
+  static Color? peekColor(String cacheKey) => _colors[cacheKey];
+
+  static bool knowsColor(String cacheKey) => _colors.containsKey(cacheKey);
+
+  static Future<Color?> colorOf(String cacheKey, Uint8List bytes) async {
+    if (!_colors.containsKey(cacheKey)) await _get(cacheKey, bytes);
+    return _colors[cacheKey];
   }
 
-  static Future<_Trimmed?> _decodeAndTrim(Uint8List bytes) async {
+  static Future<_Trimmed?> _decodeAndTrim(String key, Uint8List bytes) async {
     try {
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
+      codec.dispose();
       final image = frame.image;
 
       final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null) {
+        _colors[key] = null;
         return _Trimmed(
           image,
           Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
@@ -90,6 +137,7 @@ class _AppIconState extends State<AppIcon> {
       }
 
       final pixels = data.buffer.asUint8List();
+      _colors[key] = dominantColor(pixels);
       final w = image.width, h = image.height;
       int minX = w, minY = h, maxX = -1, maxY = -1;
 
@@ -113,8 +161,51 @@ class _AppIconState extends State<AppIcon> {
 
       return _Trimmed(image, content);
     } catch (_) {
+      _colors[key] = null;
       return null;
     }
+  }
+
+  @override
+  State<AppIcon> createState() => _AppIconState();
+}
+
+class _AppIconState extends State<AppIcon> {
+  _Trimmed? _ready;
+  String _key = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(AppIcon old) {
+    super.didUpdateWidget(old);
+    if (identical(old.bytes, widget.bytes) && old.cacheKey == widget.cacheKey) {
+      return;
+    }
+    // Icon mới giống hệt icon cũ thì giữ nguyên, không chớp.
+    if (AppIcon._keyFor(widget.cacheKey, widget.bytes) != _key) _load();
+  }
+
+  @override
+  void dispose() {
+    _ready?.image.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final key = _key = AppIcon._keyFor(widget.cacheKey, widget.bytes);
+    final result = await AppIcon._get(key, widget.bytes);
+    if (!mounted || key != _key) return;
+    setState(() {
+      _ready?.image.dispose();
+      _ready = result == null
+          ? null
+          : _Trimmed(result.image.clone(), result.content);
+    });
   }
 
   /// Số pixel thật mà vùng nội dung của icon có.
